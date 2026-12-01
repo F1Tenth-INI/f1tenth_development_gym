@@ -33,6 +33,7 @@ from utilities.mpc_safety_filter import MPCSafetyFilter
 from utilities.csv_logger import augment_csv_header_with_laptime
 from utilities.episode_termination import EpisodeTerminator
 from utilities.imu_utilities import IMUUtilities
+from utilities.incident_tracker import IncidentTracker
 from utilities.lidar_utils import LidarHelper
 from utilities.obstacle_detector import ObstacleDetector
 from utilities.opponent_tracker import OpponentTracker
@@ -172,6 +173,7 @@ class CarSystem:
         self.obstacle_detector = ObstacleDetector()
         self.reward_calculator = RewardCalculator()
         self.episode_terminator = EpisodeTerminator()
+        self.incident_tracker = IncidentTracker()
         self.virtual_opponents = VirtualOpponents.from_settings()
         if bool(getattr(Settings, "OPPONENT_TRACKER_ENABLED", False)):
             self.opponent_tracker = OpponentTracker.from_settings()
@@ -258,6 +260,7 @@ class CarSystem:
             self.reward_calculator.reset()
         if self.episode_terminator is not None:
             self.episode_terminator.reset()
+        self.incident_tracker.reset()
         if self.lap_analyzer is not None:
             self.lap_analyzer.reset()
         self.render_utils.reset()
@@ -413,6 +416,12 @@ class CarSystem:
         post_step_controller_observation["episode_termination"] = episode_termination
         post_step_controller_observation["cbf_info"] = self.cbf_info
         post_step_controller_observation["mpc_info"] = self.mpc_info
+
+        if int(post_step_driver_observation.get("driver_index", 0)) == 0:  # ego only
+            self.incident_tracker.update(post_step_controller_observation, step=self.control_index)
+            self.incident_tracker.maybe_record_crash(
+                post_step_controller_observation, episode_termination
+            )
 
         reward_result = self.reward_calculator._calculate_reward(post_step_controller_observation)
         reward = float(reward_result["total_reward"])
@@ -911,6 +920,20 @@ class CarSystem:
             self.control_noise = noise_array
         return control + self.control_noise
 
+    def _save_incidents(self) -> None:
+        """Save the recorded crashes (CSV, statistics and map plot) next to the recording."""
+        crashes = self.incident_tracker.crash_events
+        if not crashes:
+            return
+        from utilities.overtake_map_plot import save_and_plot_incidents
+
+        try:
+            save_and_plot_incidents(
+                [], crashes, csv_filepath=self.recorder.csv_filepath, show=False
+            )
+        except Exception as exc:  # must not stop the recording from being finalized
+            print(f"[incidents] could not save: {exc}")
+
     def on_simulation_end(self, collision=False):
         if hasattr(self, "_simulation_ended") and self._simulation_ended:
             print("Simulation already ended, skipping recorder finalization.")
@@ -926,6 +949,7 @@ class CarSystem:
         if self.recorder.recording_mode == "offline":
             self.recorder.finish_csv_recording()
         augment_csv_header_with_laptime(self.laptimes, self.recorder.csv_filepath)
+        self._save_incidents()
 
         path_to_plots = None
         if Settings.SAVE_PLOTS:

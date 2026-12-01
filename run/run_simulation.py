@@ -334,6 +334,8 @@ class RacingSimulation:
             },
             'env_state': env_state,
             'collision': collision,
+            'driver_index': driver_index,
+            'collision_car_index': int(self.world_sim.collision_idx[driver_index]),  # car that was hit, -1 = none
             'terminated': terminated,
             'interrupted': False,
             'done': done,
