@@ -1,0 +1,52 @@
+# Simulated 'reality' for HWM robustness tests: yokomo1_sysid perturbed toward less grip, less steering, slower servo
+# (scale k=1.5: 0.22 m median drift after 0.8 s, real car residual 0.17 m plus state noise). Calibrated so the planner's sysid model drifts from it about as much as it drifts from the real car
+# (open loop, recorded commands of 2026-11-03 runs).
+mu: 0.541112
+lf: 0.13463
+lr: 0.12137
+l_wb: 0.256
+h: 0.047
+m: 2.975
+I_z: 0.019527
+g: 9.81
+width: 0.19
+length: 0.41
+s_min: -0.466
+s_max: 0.434
+sv_min: -3.2
+sv_max: 3.2
+a_max: 10.0
+a_min: -10.0
+v_min: -5.0
+v_max: 15.0
+v_switch: 7.319
+servo_p: 13.256250000000001
+steering_diff_low: 0.0
+C_Pf:
+- 8.2858
+- 0.8371
+- 1.0
+- 0.1846
+C_Pr:
+- 4.7212000000000005
+- 1.767
+- 1.0
+- 0.004749
+c_rr: 0.18811
+v_dead: 0.05
+curve_resistance_factor: 0.0
+brake_multiplier: 1.7825
+accel_multiplier: 0.8806
+steering_multiplier: 1.39139
+imu_x: 0.15
+imu_y: 0.0
+wheel_radius: 0.030876
+motor_command_gain: 11.5
+motor_current_offset: 4.0
+velocity_to_current_gain: 0.0
+acceleration_to_current_gain: 8.938
+deceleration_to_current_gain: 4.0
+motor_current_max_a: 65.0
+max_brake_current: 50.0
+speed_to_erpm_gain: 3496.2
+speed_to_erpm_offset: 0.0

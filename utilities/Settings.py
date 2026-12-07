@@ -18,7 +18,8 @@ class Settings():
 
     ## Environment ##
     ENVIRONMENT_NAME = 'Car'  # Car or Quadruped
-    ENV_CAR_PARAMETER_FILE = "yokomo1_car_parameters.yml" # Car parameters for simulated car
+    ENV_CAR_PARAMETER_FILE = "yokomo1_sim_reality.yml" # Car parameters for simulated car. yokomo1_sim_reality: the sysid car perturbed (less grip / steering, slower servo) about as far as the real car is from the sysid model
+    HWM_PLANNER_CAR_PARAMETER_FILE = "yokomo1_sysid_car_parameters.yml"  # model the HirarchicalPlanner rolls out (and its body size for the wall check). None: ENV_CAR_PARAMETER_FILE. On the real 2026-11-03 runs sysid drifts 0.17 m in 0.8 s open loop, yokomo1_car_parameters 0.47 m
     SIM_ODE_IMPLEMENTATION = "jax_pacejka"  # Use the implementation  'jax_pacejka' or 'jit_Pacejka' or 'residual': For fast simulation / 'ODE_TF': For SI_Toolkit batch model thats also used in mpc
     CAR_NAME = "yokomo1"
 
@@ -157,14 +158,17 @@ class Settings():
 
 
     ## Noise ##
-    CONTROL_DELAY = 0.08 # Delay between control calculated and control applied to the car, multiple of 0.01 [s]
+    CONTROL_DELAY = 0.10 # Delay between control calculated and control applied to the car, multiple of 0.01 [s]. Real car (2026-11-03, gym_bridge low-pass off): 2-3 control steps best fit
+    CONTROL_DELAY_COMPENSATION_STEPS = 3  # control steps (TIMESTEP_CONTROL) of delay the HWM planner compensates: commands issued but not yet applied are replayed this many steps into every rollout. Independent of CONTROL_DELAY, which is the delay the simulator applies. None: round(CONTROL_DELAY / TIMESTEP_CONTROL). Must match the real delay on the car (2026-11-03 fit: 2-3)
     # Delay on physical car is about 0.06s (Baseline right now is 0.1s)
     
-    NOISE_LEVEL_CAR_STATE = [0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05]
+    # Uniform +-level per channel, order angular_vel_z, v_x, v_y, theta, cos, sin, x, y, slip, steering (cos/sin follow theta).
+    # From the real car (2026-11-03 HWM runs): std of the residual to a 0.36 s local fit, times sqrt(3).
+    NOISE_LEVEL_CAR_STATE = [0.10, 0.24, 0.08, 0.01, 0.0, 0.0, 0.02, 0.02, 0.0, 0.012]
     #NOISE_LEVEL_CAR_STATE = [0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03]
     #NOISE_LEVEL_CAR_STATE = [ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
-    NOISE_LEVEL_CONTROL = [0.0, 0.0] # noise level [angular, translational]
+    NOISE_LEVEL_CONTROL = [0.01, 0.2] # noise level [angular, translational]: a disturbance held for CONTROL_NOISE_DURATION steps (servo offset, floor, battery)
     #NOISE_LEVEL_CONTROL = [0.05, 0.1] # noise level [angular, translational]
     #NOISE_LEVEL_CONTROL = [0.1, 0.7] # noise level [angular, translational]
 
@@ -174,7 +178,7 @@ class Settings():
 
     ## waypoints generation ##
     MIN_CURV_SAFETY_WIDTH = 0.4             # Safety width [m] incliding car width for the Waypoint generation /utilities/run_create_min_curve_waypoints.py  
-    LOOK_AHEAD_STEPS = 30                    # Number of original waypoints that are considered for cost
+    LOOK_AHEAD_STEPS = 15                    # Number of original waypoints that are considered for cost
     INTERPOLATION_STEPS = 1                  # >= 1 Interpolation steps to increase waypoint resolution
     DECREASE_RESOLUTION_FACTOR = 4           # >= 1 Only take every n^th waypoint to decrease resolution
     IGNORE_STEPS = 1                         # Number of interpolated waypoints to ignore starting at the closest one
@@ -221,7 +225,7 @@ class Settings():
     SYSID_SPEED_MAX = 4.5             # [m/s] highest speed any maneuver asks for
     SYSID_RECORDING_FOLDER = "./ExperimentRecordings/Sysid/"
 
-    CONTROLLER_CAR_PARAMETER_FILE = "yokomo1_car_parameters.yml"  # Car parameters for future state estimation (might derrive from the GYM_CAR_PARAMETER_FILE) for simulationg "wrong" model
+    CONTROLLER_CAR_PARAMETER_FILE = "yokomo1_sysid_car_parameters.yml"  # Car parameters for future state estimation (might derrive from the GYM_CAR_PARAMETER_FILE) for simulationg "wrong" model
     ODE_MODEL_OF_CAR_DYNAMICS = 'ODE:ks_pacejka'  # Its the model that the predictor uses. Only used for mpc predictions, if ODE predictor chosen
     
     NUM_TRAJECTORIES_TO_PLOT = 20
@@ -443,6 +447,8 @@ class Settings():
     MPC_WAYPOINT_WINDOW_MARGIN = 0.15  # [m] every body corner along a window update's rollout keeps at least this distance from the walls. Larger than HWM_MIN_BORDER_DISTANCE, so the car has room around the stored line
     HWM_PERMANENT_FREEZE_LAPS = 5  # after this many finished laps without a faster one, the table goes back to the one the fastest lap was driven on and is frozen for good: no window updates, filling, reverts or HWM_BEST_LAP_RESET_LAPS resets any more. 0: off
     HWM_BEST_LAP_RESET_LAPS = 5  # with window updates: after this many laps without a faster one, the table goes back to the one the fastest lap started with, and window updates go on from there. None: off
+    HWM_SAVE_TABLE_EACH_LAP = True  # after every finished lap, append the learned waypoint table (x, y, heading, target speed, known) to RECORDING_FOLDER/hwm_tables/<planner start>_table.csv, and save the full table as *_table_lapNNN.pt, *_table_latest.pt and *_table_best.pt (fastest lap of that planner run)
+    HWM_LOAD_TABLE = None  # start from a saved table instead of the raceline: a file name in RECORDING_FOLDER/hwm_tables (e.g. "2026-11-09_04-49-08_table_best.pt") or a full path. Skipped with a warning if it does not fit the map or horizon
     HWM_WINDOW_SHIFT_STEPS = [-2, -1, 1, 2]  # window samples that are the stored sequence with its translational, then its steering commands shifted by this many control steps (positive: sooner). Empty: off
     HWM_WINDOW_STEER_SCALES = []  # window samples that are the stored sequence with its steering scaled by these: a tighter or wider line. Empty: off
     MPC_WAYPOINT_WINDOW_MIN_MARGIN = 0.12  # [m] where the stored sequence itself is closer to a wall than MPC_WAYPOINT_WINDOW_MARGIN, an update must keep the stored sequence's distance, but at least this
@@ -484,17 +490,19 @@ class Settings():
         "reverse": 1.0,
         "slip": 1.0,          # sideways speed above 1 m/s
         "yaw_rate": 0.3,      # yaw rate above 3 rad/s
+        "backtrack_heading": 2.0,  # backtracking: rad of heading away from the race direction (reverse, do not turn around)
     }
     # Fixed drive fallback samples (MPC_DRIVE_FALLBACK_SAMPLES)
     HWM_FALLBACK_STEER_SCALES = (0.5, 0.75)  # the seed's steering scaled by these, at its own throttle
     HWM_CREEP_SPEED = 1.0  # [m/s] below this the fallback samples also pull away at fixed steering up to this speed
     HWM_CREEP_ACCEL = 2.0  # [m/s^2] their throttle
     HWM_BACK_OFF_SPEED = 0.5  # [m/s] reverse speed of the backing-off fallback samples of a slow car
+    HWM_BLOCKED_CRASH_STEPS = 15  # control steps: a slow car counts as blocked when its best rollout hits a wall within this many steps (was: anywhere in the horizon)
     HWM_BLOCKED_DISTANCE = 0.3  # [m] a slow car is blocked when its best rollout does not drive this far forward without a crash
     # Window updates (MPC_WAYPOINT_WINDOW_*)
     # Error of a rollout state against the state stored at a waypoint: weight per m of cross-track
     # offset, per rad of heading, per m/s of speed along and across the car and per rad/s of yaw rate.
-    HWM_WINDOW_ERROR = {"lateral": 0.5, "heading": 0.5, "speed": 0.2, "drift": 0.2, "yaw_rate": 0.05}
+    HWM_WINDOW_ERROR = {"lateral": 0.5, "heading": 0.5, "speed": 0.1, "drift": 0.2, "yaw_rate": 0.05}
     HWM_WINDOW_ERROR_COST = 10.0  # control steps of arrival time one unit of that error is worth when accepted updates are ranked
     HWM_WINDOW_LINE_REACH = 0.5  # [m] a rollout crosses a waypoint's line only within this distance of the point stored on it
     HWM_FILL_MIN_SPEED = 0.5  # [m/s] the car stores its state at an empty waypoint only when at least this fast

@@ -16,6 +16,8 @@ import torch
 
 from Control_Toolkit_ASF.Controllers import template_planner
 from TrainingLite.hwm.profiling import PROF
+from TrainingLite.hwm.shared.car_model import planner_car_parameter_file
+from TrainingLite.hwm.shared.control_delay import control_delay_steps
 from TrainingLite.hwm.shared.speed_profile import grip_speed_profile as _grip_speed_profile
 from TrainingLite.hwm.shared.wall_geometry import WallGeometry
 from utilities.Settings import Settings
@@ -71,6 +73,38 @@ class HirarchicalPlanner(template_planner):
         if Settings.HWM_AGENT_DEBUG:
             print(message)
 
+    def _ensure_sound_publisher(self) -> bool:
+        """Publisher for ``/sound/play_string``. No-op when ROS is not running (simulation)."""
+        if getattr(self, "_sound_pub", None) is not None:
+            return True
+        if getattr(self, "_sound_checked", False):
+            return False
+        self._sound_checked = True
+        try:
+            import rclpy
+            from std_msgs.msg import String
+            if not rclpy.ok():
+                return False
+            node = rclpy.create_node("hierarchical_planner_sound", enable_rosout=False)
+            self._sound_node = node
+            self._sound_pub = node.create_publisher(String, "/sound/play_string", 10)
+            self._sound_msg_type = String
+            self._log_info("[HirarchicalPlanner] Speaking on /sound/play_string")
+            return True
+        except Exception as error:
+            self._log_info(f"[HirarchicalPlanner] Warning: /sound/play_string unavailable ({error})")
+            return False
+
+    def _speak(self, text: str) -> None:
+        if not self._ensure_sound_publisher():
+            return
+        msg = self._sound_msg_type()
+        msg.data = text
+        try:
+            self._sound_pub.publish(msg)
+        except Exception as error:
+            self._log_info(f"[HirarchicalPlanner] Warning: could not publish '{text}' ({error})")
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -97,6 +131,16 @@ class HirarchicalPlanner(template_planner):
         self.prev_angular_control = 0.0
         self.prev_translational_control = 0.0
         self.autonomous_driving = True
+        # Physical car (gym_bridge sets both True). While autonomous_driving is False the car is stopped
+        # or driven by hand: the planner does not plan, record or learn, and step-end "done" flags do
+        # not end episodes. Episodes are bounded by on_episode_start() / on_episode_end().
+        self.record_only_when_autonomous = False
+        # Laps come from gym_bridge's lap timer via report_lap_time(..., lap_steps=..., external=True).
+        # CarSystem's own LapAnalyzer runs on simulated time and is reset on every mode change.
+        self.use_external_lap_reports = False
+        self.training_mode = False
+        # Predicted states (N+1, state_dim) of the plan chosen this step (gym_bridge /hwm/optimal_trajectory).
+        self.optimal_trajectory: Optional[np.ndarray] = None
 
         self._controller_observation: Optional[Dict[str, Any]] = None
 
@@ -162,6 +206,7 @@ class HirarchicalPlanner(template_planner):
         self.action_buffer = torch.zeros(Settings.MPC_TRAJECTORY_LENGTH, 2)
         self._last_opt_wp = None
         self._mean_state_seed = None
+        self.optimal_trajectory = None
         self._action_buffer_valid = False
         self._fill_previous_state = None
         self._driven = None
@@ -291,7 +336,7 @@ class HirarchicalPlanner(template_planner):
         horizon = int(Settings.MPC_TRAJECTORY_LENGTH)
         self._wp_actions = torch.zeros((self._waypoints_n, horizon, 2), dtype=torch.float32)
         self._wp_action_known = torch.zeros((self._waypoints_n,), dtype=torch.bool)
-        delay = int(round(Settings.CONTROL_DELAY / Settings.TIMESTEP_CONTROL))
+        delay = control_delay_steps()
         # Control-delay queue at each waypoint's stored state: the commands issued before it that are still to be applied.
         self._wp_pending = torch.zeros((self._waypoints_n, delay, 2), dtype=torch.float32)
         # What each window update replaced: (control step, table row, action sequence, was it known, delay queue).
@@ -305,8 +350,41 @@ class HirarchicalPlanner(template_planner):
         self._wp_off_track_marked = torch.zeros((self._waypoints_n,), dtype=torch.bool)
         self._car_waypoint = None
         self.last_wp_distance = np.inf
+        self._wp_initial = self.waypoints.clone()  # as loaded, for reset_waypoints()
+        self._load_saved_table()
         self._write_raceline()
         self._publish_waypoint_display()
+
+    def _load_saved_table(self) -> None:
+        """``HWM_LOAD_TABLE``: start from a table saved by ``HWM_SAVE_TABLE_EACH_LAP`` (a ``*_table_*.pt`` file):
+        stored states, target speeds and action sequences of every waypoint. Skipped (with a log line) when the
+        file is missing or was saved for a different waypoint count or horizon."""
+        path = getattr(Settings, "HWM_LOAD_TABLE", None)
+        if not path:
+            return
+        try:
+            import os
+            path = os.path.expanduser(str(path))
+            if not os.path.isabs(path):
+                path = os.path.join(str(Settings.RECORDING_FOLDER), "hwm_tables", path)
+            snapshot = torch.load(path, weights_only=True)
+            if tuple(snapshot["waypoints"].shape) != tuple(self.waypoints.shape) or tuple(snapshot["actions"].shape) != tuple(self._wp_actions.shape):
+                self._log_info(
+                    f"[HirarchicalPlanner] Warning: HWM_LOAD_TABLE {path} does not fit this map/horizon "
+                    f"({tuple(snapshot['waypoints'].shape)} vs {tuple(self.waypoints.shape)}); starting from the raceline"
+                )
+                return
+            if "pending" in snapshot and tuple(snapshot["pending"].shape) != tuple(self._wp_pending.shape):
+                snapshot = {k: v for k, v in snapshot.items() if k != "pending"}  # saved with another delay
+            self._restore_waypoint_snapshot(snapshot)
+            self._unpack_histories(snapshot)
+            known = int(self._waypoint_known(torch.arange(self._waypoints_n)).sum())
+            self._log_info(
+                f"[HirarchicalPlanner] Loaded waypoint table {path}: {known}/{self._waypoints_n} waypoints known, "
+                f"target speed max {float(self.waypoints[:, WP_TARGET_SPEED_IDX].max()):.2f} m/s"
+            )
+        except Exception as error:
+            self._log_info(f"[HirarchicalPlanner] Warning: HWM_LOAD_TABLE {path} not loaded ({error}); starting from the raceline")
 
     def _write_raceline(self) -> None:
         """Copy the shared raceline fields back. The drift column stays on the HWM copy."""
@@ -315,6 +393,58 @@ class HirarchicalPlanner(template_planner):
             return
         width = min(int(source.shape[1]), WP_TARGET_DRIFT_IDX)
         source[:, :width] = self.waypoints[:, :width].detach().cpu().numpy()
+
+    # Created lazily by the lap freezes, the best-lap table, the driven table and the path display.
+    # Dropped by reset_waypoints().
+    _WAYPOINT_LEARNED_ATTRS = (
+        "_freeze_best_changed", "_freeze_best_lap", "_freeze_best_table", "_freeze_laps_since_best",
+        "_freeze_lap_start", "_frozen_table", "_wp_permanently_frozen",
+        "_best_lap_time", "_best_lap_table", "_laps_since_best", "_lap_start_table",
+        "_driven_table", "_driven_last", "_wp_paths_step",
+    )
+
+    def reset_waypoints(self) -> bool:
+        """Forget everything learned on the waypoints (gym_bridge: Triangle): rows back to the raceline as
+        loaded, action sequences, histories and every freeze cleared. False when no waypoints are loaded yet."""
+        initial = getattr(self, "_wp_initial", None)
+        if initial is None:
+            return False
+        # The learned rows were written back into the shared raceline; put the loaded values back first,
+        # since _ensure_waypoints() rebuilds from it.
+        source = getattr(self, "_raceline_np", None)
+        if source is not None and source.shape[0] == initial.shape[0]:
+            width = min(int(source.shape[1]), WP_TARGET_DRIFT_IDX)
+            source[:, :width] = initial[:, :width].detach().cpu().numpy()
+        for name in self._WAYPOINT_LEARNED_ATTRS:
+            self.__dict__.pop(name, None)
+        self._last_opt_wp = None
+        self._mean_state_seed = None
+        self.action_buffer = torch.zeros(Settings.MPC_TRAJECTORY_LENGTH, 2)
+        self._action_buffer_valid = False
+        self._driven = None
+        self._fill_previous_state = None
+        self.former_nearest_waypoint = None
+        self.optimal_trajectory = None
+        self._reward_EMA = 1
+        self._reward_drop_warned = False
+        self.recover_mode = False
+        self.off_track = False
+        self._reset_stall()
+        self._waypoints_n = 0  # forces _ensure_waypoints() to rebuild every per-waypoint table
+        load, Settings.HWM_LOAD_TABLE = getattr(Settings, "HWM_LOAD_TABLE", None), None  # a reset means the raceline
+        try:
+            self._ensure_waypoints()
+        finally:
+            Settings.HWM_LOAD_TABLE = load
+        # The rebuild reads the shared raceline, whose speed column waypoint_utils may rewrite and which no
+        # longer gets the initial speed cap. Put the exact table from the first load back instead.
+        if int(self.waypoints.shape[0]) == int(initial.shape[0]):
+            self.waypoints.copy_(initial)
+            self._wp_initial = initial.clone()
+            self._write_raceline()
+            self._publish_waypoint_display()
+        self._log_info("[HirarchicalPlanner] Waypoints reset to the loaded raceline")
+        return True
 
     def nearest_waypoint_index(self, state: torch.Tensor) -> torch.Tensor:
         """First raceline index ahead of each state along the track. Returns ``(B,)`` long.
@@ -584,7 +714,7 @@ class HirarchicalPlanner(template_planner):
             dt = float(Settings.TIMESTEP_CONTROL)
             cpp = HwCpp(
                 threads=int(Settings.HWM_ROLLOUT_THREADS),
-                car_params=VehicleParameters(Settings.ENV_CAR_PARAMETER_FILE).to_np_array(),
+                car_params=VehicleParameters(planner_car_parameter_file()).to_np_array(),
                 ode_model=Settings.ODE_MODEL_OF_CAR_DYNAMICS,
                 dt=dt, substeps=int(round(dt / float(Settings.TIMESTEP_SIM))),
                 denorm=self.action_denormalization_array, cap=float(Settings.HWM_MAX_TRANSLATIONAL_CONTROL),
@@ -811,7 +941,7 @@ class HirarchicalPlanner(template_planner):
             brake, accel = -cap, cap
             if Settings.HWM_CLIP_TO_CAR_LIMITS:
                 from utilities.car_files.vehicle_parameters import VehicleParameters
-                params = VehicleParameters(Settings.ENV_CAR_PARAMETER_FILE)
+                params = VehicleParameters(planner_car_parameter_file())
                 grip = self._car_friction_accel()
                 brake = max(brake, max(float(params.a_min), -grip) / float(getattr(params, "brake_multiplier", 1.0)))
                 accel = min(accel, min(float(params.a_max), grip) / float(getattr(params, "accel_multiplier", 1.0)))
@@ -823,14 +953,14 @@ class HirarchicalPlanner(template_planner):
         """Factor the car applies to negative acceleration commands."""
         if getattr(self, "_brake_multiplier", None) is None:
             from utilities.car_files.vehicle_parameters import VehicleParameters
-            self._brake_multiplier = float(getattr(VehicleParameters(Settings.ENV_CAR_PARAMETER_FILE), "brake_multiplier", 1.0))
+            self._brake_multiplier = float(getattr(VehicleParameters(planner_car_parameter_file()), "brake_multiplier", 1.0))
         return self._brake_multiplier
 
     def _car_friction_accel(self) -> float:
         """mu * g of the car parameters: the most the tires can brake."""
         if getattr(self, "_friction_accel", None) is None:
             from utilities.car_files.vehicle_parameters import VehicleParameters
-            params = VehicleParameters(Settings.ENV_CAR_PARAMETER_FILE)
+            params = VehicleParameters(planner_car_parameter_file())
             self._friction_accel = float(params.mu) * float(getattr(params, "g", 9.81))
         return self._friction_accel
 
@@ -1000,6 +1130,7 @@ class HirarchicalPlanner(template_planner):
             "waypoints put back to that lap's and frozen permanently "
             f"({int(getattr(self, '_freeze_best_changed', 0))} waypoints changed during that lap)"
         )
+        self._speak("waypoints frozen")
 
     def _check_frozen_table(self) -> None:
         """Log any waypoint of the frozen table that changed."""
@@ -1058,6 +1189,7 @@ class HirarchicalPlanner(template_planner):
         self._write_raceline()
         self._publish_waypoint_display()
         self._log_info(f"[HirarchicalPlanner] No lap faster than {best:.3f}s for {patience} laps: table put back to that lap's")
+        self._speak("best lap table restored")
 
     def _note_reward(self, reward_mean: torch.Tensor) -> None:
         """Track the softmax-weighted reward. A reward far under its EMA reverts the waypoints around the car.
@@ -1100,6 +1232,7 @@ class HirarchicalPlanner(template_planner):
         self._backtrack_wp = None
         self._stalled = False
         self._pose_history = collections.deque()
+        self._stall_phase2_since = None
 
     def _update_stall(self, car_xy: torch.Tensor, car_waypoint: int) -> None:
         """Stall detection. Not moving ``MPC_STALL_DISTANCE`` in ``MPC_STALL_TIME`` s starts it.
@@ -1121,6 +1254,15 @@ class HirarchicalPlanner(template_planner):
             if float((car_xy - self._stall_anchor).norm()) >= distance:
                 self._stall_phase = 0
                 self._pose_history.clear()
+            else:
+                # The blocked check does not run in this phase, so a recovery that does not get going needs
+                # its own timeout: after MPC_STALL_TIME it backtracks again.
+                since = getattr(self, "_stall_phase2_since", None)
+                if since is None:
+                    self._stall_phase2_since = int(self.total_timesteps)
+                elif (int(self.total_timesteps) - since) * float(Settings.TIMESTEP_CONTROL) > float(Settings.MPC_STALL_TIME):
+                    self._stall_phase2_since = None
+                    self._start_backtrack(car_xy, car_waypoint, "recovery did not get going")
         else:
             steps = max(1, int(round(float(Settings.MPC_STALL_TIME) / float(Settings.TIMESTEP_CONTROL))))
             history = self._pose_history
@@ -1129,6 +1271,8 @@ class HirarchicalPlanner(template_planner):
                 history.popleft()
             if len(history) > steps and float((history[-1] - history[0]).norm()) < distance:
                 self._start_backtrack(car_xy, car_waypoint, "car barely moved")
+        if self._stall_phase != 2:
+            self._stall_phase2_since = None
         self._stalled = self._stall_phase == 2
 
     def _start_backtrack(self, car_xy: torch.Tensor, car_waypoint: int, reason: str) -> None:
@@ -1157,7 +1301,13 @@ class HirarchicalPlanner(template_planner):
         if speed >= Settings.HWM_CREEP_SPEED:
             return False
         if float(crash[best]) < 0:
-            return True
+            # Only a crash soon counts. A slow car in a hairpin at full lock reaches the wall late in the
+            # horizon from almost anywhere, and re-plans long before; counting that, it backtracks, moves
+            # 0.5 m, is blocked again and shuttles back and forth.
+            soon = max(1, int(Settings.HWM_BLOCKED_CRASH_STEPS))
+            path = trajectories[best, 1 : soon + 1][..., [POSE_X_IDX, POSE_Y_IDX, POSE_THETA_IDX]]
+            if bool(self.wall_geometry.in_wall(path).any()):
+                return True
         forward = float(trajectories[best, 1:, LINEAR_VEL_X_IDX].clamp(min=0).sum()) * float(Settings.TIMESTEP_CONTROL)
         return forward < Settings.HWM_BLOCKED_DISTANCE
 
@@ -1192,11 +1342,17 @@ class HirarchicalPlanner(template_planner):
         slip = (states[..., LINEAR_VEL_Y_IDX].abs() - 1.0).clamp(min=0)
         yaw = (states[..., ANGULAR_VEL_Z_IDX].abs() - 3.0).clamp(min=0)
         fast = (states[..., LINEAR_VEL_X_IDX].abs() - float(cfg["speed_max"])).clamp(min=0)
+        # Back up facing the race direction. Free to turn around, the car drives forward to the waypoint
+        # behind it, faces the wrong way, is blocked again and backtracks on, around the track backwards.
+        line_heading = self.waypoints[self._backtrack_wp, WP_HEADING_IDX]
+        turned = states[..., POSE_THETA_IDX] - line_heading
+        turned = torch.atan2(torch.sin(turned), torch.cos(turned)).abs()
         return (
             float(cfg["distance"]) * (distance.mean(dim=1) + distance[:, -1])
             + float(cfg["slip"]) * slip.mean(dim=1)
             + float(cfg["yaw_rate"]) * yaw.mean(dim=1)
             + float(cfg["speed_max_w"]) * fast.mean(dim=1)
+            + float(cfg.get("backtrack_heading", 0.0)) * (turned.mean(dim=1) + turned[:, -1])
         )
 
     def _raceline_distance(self, state: np.ndarray) -> float:
@@ -1682,7 +1838,7 @@ class HirarchicalPlanner(template_planner):
         arrows = np.stack((xy, tip, left, tip, right), axis=1)
         if not hasattr(self, "_arrow_speed_max"):
             from utilities.car_files.vehicle_parameters import VehicleParameters
-            self._arrow_speed_max = max(float(VehicleParameters(Settings.ENV_CAR_PARAMETER_FILE).v_max), 1e-3)
+            self._arrow_speed_max = max(float(VehicleParameters(planner_car_parameter_file()).v_max), 1e-3)
         scale = np.clip(np.abs(speed) / self._arrow_speed_max, 0.0, 1.0)
         stops = np.array(((0, 190, 0), (240, 220, 0), (255, 140, 0), (210, 30, 20)), dtype=np.float64)
         x = scale.astype(np.float64) * (len(stops) - 1)
@@ -1818,12 +1974,21 @@ class HirarchicalPlanner(template_planner):
                 # Next step samples around this plan with its first command dropped and its last command repeated.
                 self.action_buffer = torch.cat((action_seq[1:], action_seq[-1:]), dim=0)
                 self._action_buffer_valid = True
+            drive_mean = self._weighted_state_trajectory(trajectories, weights)
             if not Settings.HWM_LIVE_MODE:
                 with PROF.section("display_rollouts"):
                     with PROF.section("pacejka_of_mean_sequence"):
                         pacejka = self.rollout_pacejka(state, action_seq)
                     self._draw_mpc_trajectories(trajectories, pacejka)
-            if self._stall_phase != 1 and Settings.MPC_STALL_ON_BLOCKED and self._blocked(
+                # Predicted path of the driven plan: Pacejka rollout of the mean sequence (orange line).
+                self.optimal_trajectory = pacejka.detach().reshape(-1, pacejka.shape[-1]).cpu().numpy()
+            else:
+                # Live mode computes no display rollout: the softmax-weighted mean of the sample rollouts
+                # (same weights as the plan; one weighted sum, no extra rollout).
+                self.optimal_trajectory = drive_mean.detach().cpu().numpy()
+            # Only while driving: in stalled recovery (phase 2) the car is meant to get going first, and a
+            # blocked check there restarts the backtrack every step, so a car that cannot back up never moves.
+            if self._stall_phase == 0 and Settings.MPC_STALL_ON_BLOCKED and self._blocked(
                 float(np.asarray(state).reshape(-1)[LINEAR_VEL_X_IDX]), trajectories, drive_crash,
                 int(drive_total.argmax()),
             ):
@@ -1843,7 +2008,6 @@ class HirarchicalPlanner(template_planner):
             # Next step's seed: the stored first actions at the waypoints around each averaged state
             # (the state the next step's action k starts from is state k + 1 of this plan).
             horizon = int(action_seq.shape[0])
-            drive_mean = self._weighted_state_trajectory(trajectories, weights)
             self._mean_state_seed = self._seed_from_states(drive_mean[1 : 1 + horizon].detach())
             return action_seq[0].cpu().numpy().astype(np.float32)
 
@@ -1877,7 +2041,7 @@ class HirarchicalPlanner(template_planner):
             from sim.f110_sim.envs.dynamic_model_pacejka_jax import car_dynamics_pacejka_jax_from_settings
             from utilities.car_files.vehicle_parameters import VehicleParameters
 
-            car_params = jnp.asarray(VehicleParameters(Settings.ENV_CAR_PARAMETER_FILE).to_np_array())
+            car_params = jnp.asarray(VehicleParameters(planner_car_parameter_file()).to_np_array())
             dt = float(Settings.TIMESTEP_CONTROL)
             substeps = int(round(dt / float(Settings.TIMESTEP_SIM)))
 
@@ -2027,6 +2191,15 @@ class HirarchicalPlanner(template_planner):
             self._clear_waypoint_display()
             return self._test_track_step(controller_observation)
 
+        if not self.autonomous_driving:
+            # Car stopped or driven by hand (gym_bridge): no plan, no waypoint learning, no stall detection.
+            # The waypoint arrows stay up, so the learned table can be inspected while parked.
+            self.optimal_trajectory = None
+            self._apply_normalized_action(np.zeros(2, dtype=np.float32))
+            if not self.record_only_when_autonomous:
+                self._record_step(np.zeros(2, dtype=np.float32))
+            return self.angular_control, self.translational_control
+
         state = self.get_car_state(controller_observation)
         action = np.asarray(self.select_action(state), dtype=np.float32).reshape(-1)
         self._apply_normalized_action(action)
@@ -2062,7 +2235,7 @@ class HirarchicalPlanner(template_planner):
 
     @staticmethod
     def _control_delay_steps() -> int:
-        return int(round(Settings.CONTROL_DELAY / Settings.TIMESTEP_CONTROL))
+        return control_delay_steps()
 
     def _issued_actions(self) -> torch.Tensor:
         """``(delay, 2)`` the last commands of this episode, oldest first, zeros before its first one."""
@@ -2073,34 +2246,80 @@ class HirarchicalPlanner(template_planner):
 
     def on_step_end(self, driver_obs: Dict[str, Any]) -> None:
         """Called by CarSystem after the physics step; only episode boundaries matter here."""
-        done = bool(driver_obs.get("done", False))
-        if done:
-            term = driver_obs.get("episode_termination") or driver_obs
-            reasons = [
-                name
-                for name in ("collision", "stuck", "spinning", "virtual_opponent_collision", "interrupted")
-                if term.get(name)
-            ]
-            if reasons:
-                self._grid_crashes = int(getattr(self, "_grid_crashes", 0)) + 1
-                counts = getattr(self, "_grid_crash_reasons", None)
-                if counts is None:
-                    counts = self._grid_crash_reasons = {}
-                for name in reasons:
-                    counts[name] = int(counts.get(name, 0)) + 1
-            self._revert_nearby_waypoints()
-            self._log_debug(f"[HirarchicalPlanner] Episode {self._episode_id} done: {self.episode_timesteps} steps")
-            self._reset_episode_state()
+        if self.record_only_when_autonomous and not self.autonomous_driving:
+            return  # not driving autonomously: no episode is running on the car
+        if bool(driver_obs.get("done", False)):
+            self._end_episode(driver_obs.get("episode_termination") or driver_obs)
+
+    def on_episode_start(self) -> None:
+        """Autonomous driving engaged (gym_bridge): begin a fresh episode. One still open is closed first."""
+        if self.episode_timesteps > 0:
+            self._end_episode({})
+        self.reset()
+        self._issued.clear()
+        self._log_debug(f"[HirarchicalPlanner] Episode {self._episode_id} started")
+
+    def on_episode_end(self, termination: Optional[Dict[str, Any]] = None) -> None:
+        """Autonomous driving disengaged (gym_bridge): close the running episode. No-op if already closed."""
+        if self.episode_timesteps > 0:
+            self._end_episode(termination or {})
+
+    def _end_episode(self, term: Dict[str, Any]) -> None:
+        reasons = [
+            name
+            for name in ("collision", "stuck", "spinning", "virtual_opponent_collision", "interrupted")
+            if term.get(name)
+        ]
+        if reasons:
+            self._grid_crashes = int(getattr(self, "_grid_crashes", 0)) + 1
+            counts = getattr(self, "_grid_crash_reasons", None)
+            if counts is None:
+                counts = self._grid_crash_reasons = {}
+            for name in reasons:
+                counts[name] = int(counts.get(name, 0)) + 1
+        self._revert_nearby_waypoints()
+        self._log_debug(f"[HirarchicalPlanner] Episode {self._episode_id} done: {self.episode_timesteps} steps")
+        self._reset_episode_state()
+
+    def pause_stall(self) -> None:
+        """Something outside the planner holds the car (gym_bridge while localization is invalid).
+
+        Not moving is then not a stall: drop the pose history and leave any stall/backtrack phase,
+        so the car does not back up once it is released.
+        """
+        self._reset_stall()
+
+    def on_simulation_end(self, collision: bool = False) -> None:
+        node = getattr(self, "_sound_node", None)
+        if node is not None:
+            try:
+                node.destroy_node()
+            except Exception:
+                pass
+            self._sound_node = None
+            self._sound_pub = None
 
     # ------------------------------------------------------------------
-    # Fallback
+    # Laps and the saved table
     # ------------------------------------------------------------------
-    def report_lap_time(self, lap_time: float, mean_distance: float, std_distance: float, max_distance: float) -> None:
-        """A finished lap: the freeze and the best-lap table take it, and the lap's window updates are logged."""
+    def report_lap_time(
+        self, lap_time: float, mean_distance: float, std_distance: float, max_distance: float,
+        lap_steps: Optional[int] = None, external: bool = False,
+    ) -> None:
+        """A finished lap: the freeze and the best-lap table take it, the table is saved and the lap's window
+        updates are logged.
+
+        With ``use_external_lap_reports`` (gym_bridge) only its reports (``external=True``) count. ``lap_steps``:
+        driving steps of this lap, when the caller knows them; sets the lap length for the crash revert at once.
+        """
+        if self.use_external_lap_reports and not external:
+            return
         self._completed_laps = int(getattr(self, "_completed_laps", 0)) + 1
         previous = getattr(self, "_lap_end_step", None)
         self._lap_end_step = int(self.total_timesteps)
-        if previous is not None:
+        if lap_steps is not None and int(lap_steps) > 0:
+            self._last_lap_steps = int(lap_steps)
+        elif previous is not None:
             self._last_lap_steps = self._lap_end_step - int(previous)
         laps = getattr(self, "_grid_laps", None)
         if laps is None:
@@ -2108,14 +2327,144 @@ class HirarchicalPlanner(template_planner):
         laps.append(float(lap_time))
         self._update_permanent_freeze(float(lap_time))
         self._update_best_lap_table(float(lap_time))
+        self._dump_waypoint_table(float(lap_time))
         if hasattr(self, "_wp_window_tried"):
             known = self._waypoint_known(torch.arange(self._waypoints_n))
             speed = float(self.waypoints[known, WP_TARGET_SPEED_IDX].mean()) if bool(known.any()) else 0.0
             self._log_info(
-                f"[HirarchicalPlanner] Lap: {self._wp_window_accepted}/{self._wp_window_tried} window updates accepted, "
+                f"[HirarchicalPlanner] Lap {self._completed_laps} ({float(lap_time):.3f}s): "
+                f"{self._wp_window_accepted}/{self._wp_window_tried} window updates accepted, "
                 f"{int(known.sum())}/{self._waypoints_n} waypoints stored, mean stored speed {speed:.2f} m/s"
             )
             self._wp_window_accepted = self._wp_window_tried = 0
+
+    def _history_refs(self) -> dict:
+        """Shallow copies of the per-waypoint window histories and copies of the counters. Cheap enough for the
+        control step: history entries are never changed after they are stored."""
+        refs = {
+            "window_hist": [list(h) for h in self._wp_window_hist],
+            "shape": (int(self.waypoints.shape[1]), int(self._wp_actions.shape[1]), int(self._wp_pending.shape[1])),
+        }
+        for key, attr in (("fragile_at", "_wp_fragile_at"), ("off_track_count", "_wp_off_track_count")):
+            value = getattr(self, attr, None)
+            if value is not None:
+                refs[key] = value.detach().clone()
+        return refs
+
+    @staticmethod
+    def _pack_histories(refs: dict) -> dict:
+        """Window histories as dense tensors (per waypoint, oldest first) for saving: what each window update
+        replaced at waypoint i (control step, table row, action sequence, known flag, delay queue)."""
+        width, horizon, delay = refs["shape"]
+        window = refs["window_hist"]
+        n = len(window)
+
+        def stack(items, shape, dtype=torch.float32):
+            return torch.stack([x.detach() for x in items]) if items else torch.zeros((0, *shape), dtype=dtype)
+
+        out = {
+            "window_hist_step": [torch.tensor([int(e[0]) for e in window[i]], dtype=torch.long) for i in range(n)],
+            "window_hist_state": [stack([e[1] for e in window[i]], (width,)) for i in range(n)],
+            "window_hist_actions": [stack([e[2] for e in window[i]], (horizon, 2)) for i in range(n)],
+            "window_hist_known": [torch.tensor([bool(e[3]) for e in window[i]], dtype=torch.bool) for i in range(n)],
+            "window_hist_pending": [stack([e[4] for e in window[i]], (delay, 2)) for i in range(n)],
+        }
+        for key in ("fragile_at", "off_track_count"):
+            if key in refs:
+                out[key] = refs[key]
+        return out
+
+    def _unpack_histories(self, snapshot: dict) -> None:
+        """Put window histories saved by ``_pack_histories`` back (after ``_restore_waypoint_snapshot`` cleared them)."""
+        n = self._waypoints_n
+        if "window_hist_step" not in snapshot or len(snapshot["window_hist_step"]) != n:
+            return
+        fits = all(
+            tuple(p.shape[1:]) == tuple(self._wp_pending.shape[1:]) for p in snapshot["window_hist_pending"] if p.numel()
+        ) and all(
+            tuple(a.shape[1:]) == tuple(self._wp_actions.shape[1:]) for a in snapshot["window_hist_actions"] if a.numel()
+        )
+        if not fits:
+            return
+        for i in range(n):
+            # Saved control steps belong to the old run: shift them to before this run's start.
+            steps = snapshot["window_hist_step"][i]
+            shift = int(steps.max()) + 1 if steps.numel() else 0
+            self._wp_window_hist[i].extend(
+                (int(s) - shift, row.clone(), a.clone(), bool(k), p.clone())
+                for s, row, a, k, p in zip(steps, snapshot["window_hist_state"][i], snapshot["window_hist_actions"][i],
+                                           snapshot["window_hist_known"][i], snapshot["window_hist_pending"][i])
+            )
+
+    def _dump_waypoint_table(self, lap_time: float) -> None:
+        """``HWM_SAVE_TABLE_EACH_LAP``: after every finished lap, append the learned table (one row per waypoint)
+        to ``<RECORDING_FOLDER>/hwm_tables/<planner start>_table.csv`` and write the full table (for
+        ``HWM_LOAD_TABLE``) as ``<base>_lapNNN.pt``, ``<base>_latest.pt`` and, for the fastest lap of this
+        planner run, ``<base>_best.pt``. Written on a background thread; never raises."""
+        if not getattr(Settings, "HWM_SAVE_TABLE_EACH_LAP", False) or not hasattr(self, "_wp_actions"):
+            return
+        try:
+            import csv
+            import datetime
+            import os
+            import threading
+            path = getattr(self, "_table_dump_path", None)
+            if path is None:
+                folder = os.path.join(str(Settings.RECORDING_FOLDER), "hwm_tables")
+                os.makedirs(folder, exist_ok=True)
+                path = self._table_dump_path = os.path.join(folder, f"{datetime.datetime.now():%Y-%m-%d_%H-%M-%S}_table.csv")
+            wp = self.waypoints.detach().cpu().numpy().copy()
+            n = int(wp.shape[0])
+            known = self._waypoint_known(torch.arange(n)).cpu().numpy()
+            lap = int(getattr(self, "_completed_laps", 0))
+            frozen = int(self._permanently_frozen())
+            accepted = int(getattr(self, "_wp_window_accepted", 0))
+            stamp = f"{datetime.datetime.now():%H:%M:%S}"
+            snapshot = self._waypoint_snapshot()
+            refs = self._history_refs()
+            snapshot.update({
+                "lap": torch.tensor(lap), "lap_time": torch.tensor(float(lap_time)),
+                "total_timesteps": torch.tensor(int(getattr(self, "total_timesteps", 0))),
+                "window_accepted": torch.tensor(accepted),
+                "window_tried": torch.tensor(int(getattr(self, "_wp_window_tried", 0))),
+                "permanently_frozen": torch.tensor(bool(frozen)),
+            })
+            base = path[: -len(".csv")]
+            targets = [f"{base}_lap{lap:03d}.pt", base + "_latest.pt"]
+            best = getattr(self, "_table_dump_best", None)
+            if best is None or lap_time < best:
+                self._table_dump_best = lap_time
+                targets.append(base + "_best.pt")
+
+            def write() -> None:
+                try:
+                    with self._table_dump_lock:
+                        snapshot.update(self._pack_histories(refs))
+                        for target in targets:
+                            torch.save(snapshot, target + ".tmp")
+                            os.replace(target + ".tmp", target)
+                        new = not os.path.exists(path)
+                        with open(path, "a", newline="") as f:
+                            writer = csv.writer(f)
+                            if new:
+                                writer.writerow([
+                                    "wall_time", "lap", "lap_time", "permanently_frozen", "window_updates_accepted",
+                                    "idx", "x", "y", "heading", "target_speed", "known",
+                                ])
+                            for i in range(n):
+                                writer.writerow([
+                                    stamp, lap, f"{lap_time:.3f}", frozen, accepted, i,
+                                    f"{wp[i, WP_X_IDX]:.4f}", f"{wp[i, WP_Y_IDX]:.4f}", f"{wp[i, WP_HEADING_IDX]:.4f}",
+                                    f"{wp[i, WP_TARGET_SPEED_IDX]:.4f}", int(bool(known[i])),
+                                ])
+                except Exception as error:
+                    self._log_info(f"[HirarchicalPlanner] Warning: waypoint table save failed: {error}")
+
+            if getattr(self, "_table_dump_lock", None) is None:
+                self._table_dump_lock = threading.Lock()  # one lap's files at a time, in lap order
+            threading.Thread(target=write, daemon=True).start()
+        except Exception as error:  # a failed dump must never stop the car
+            self._log_info(f"[HirarchicalPlanner] Warning: waypoint table dump failed: {error}")
 
     def _reset_episode_state(self) -> None:
         self._episode_id += 1

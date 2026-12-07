@@ -29,6 +29,8 @@ from TrainingLite.hwm.shared.observation import (
 from TrainingLite.hwm.shared.wall_geometry import WallGeometry
 from utilities.car_files.vehicle_parameters import VehicleParameters
 from utilities.Settings import Settings
+from TrainingLite.hwm.shared.car_model import planner_car_parameter_file
+from TrainingLite.hwm.shared.control_delay import control_delay_steps
 from utilities.state_utilities import POSE_THETA_COS_IDX, POSE_THETA_IDX, POSE_THETA_SIN_IDX, POSE_X_IDX, POSE_Y_IDX
 from utilities.test_track import command as test_track_command
 from utilities.waypoint_utils import WaypointUtils, jit_update_next_waypoints
@@ -49,9 +51,9 @@ class LLDPreview:
         self.horizon = int(Settings.HWM_DISPLAY_PATH_STEPS)
         self.samples = int(Settings.HWM_LLD_PREVIEW_SAMPLES)
         # Control steps between computing a command and the car applying it.
-        self.delay = int(round(float(Settings.CONTROL_DELAY) / float(Settings.TIMESTEP_CONTROL)))
+        self.delay = control_delay_steps()
         self.substeps = int(round(float(Settings.TIMESTEP_CONTROL) / float(Settings.TIMESTEP_SIM)))
-        self.car_params = jnp.asarray(VehicleParameters(Settings.ENV_CAR_PARAMETER_FILE).to_np_array())
+        self.car_params = jnp.asarray(VehicleParameters(planner_car_parameter_file()).to_np_array())
         self.denorm = np.asarray(Settings.HWM_ACTION_DENORM, dtype=np.float32)
         self.pp = PurePursuitPlanner()
         self._drawn: Optional[tuple[np.ndarray, np.ndarray, np.ndarray, Optional[np.ndarray]]] = None

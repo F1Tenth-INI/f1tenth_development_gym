@@ -36,6 +36,7 @@ from skimage import measure
 
 from utilities.map_scale import scale_map_metadata
 from utilities.Settings import Settings
+from TrainingLite.hwm.shared.car_model import planner_car_parameter_file
 
 ArrayLike = Union[np.ndarray, torch.Tensor]
 
@@ -60,7 +61,7 @@ class WallGeometry:
         """
         Args:
             point_spacing: polyline spacing in meters. None uses the median raceline spacing.
-            car_length, car_width: body size. None reads ``Settings.ENV_CAR_PARAMETER_FILE``,
+            car_length, car_width: body size. None reads the planner model (``HWM_PLANNER_CAR_PARAMETER_FILE``, else ``ENV_CAR_PARAMETER_FILE``),
                 the file the simulator uses.
             collision_margin: the simulator's ``map_collision_margin``.
             crash_samples: default number of shared pose samples in ``crash_probability``.
@@ -73,7 +74,7 @@ class WallGeometry:
         map_dir = Path(Settings.MAP_PATH if map_path is None else map_path)
 
         if car_length is None or car_width is None:
-            with open(_CAR_FILES_DIR / Settings.ENV_CAR_PARAMETER_FILE, "r") as f:
+            with open(_CAR_FILES_DIR / planner_car_parameter_file(), "r") as f:
                 car_params = yaml.safe_load(f)
             car_length = float(car_params["length"]) if car_length is None else car_length
             car_width = float(car_params["width"]) if car_width is None else car_width
