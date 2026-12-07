@@ -51,6 +51,7 @@ _CONTROLLER_CHOICES = [
     "stanley",
     "mppi-lite",
     "mppi-lite-jax",
+    "mppi-lite-torch",
     "mppi-c",
     "rpgd-lite-jax",
     "mpc-acados",
