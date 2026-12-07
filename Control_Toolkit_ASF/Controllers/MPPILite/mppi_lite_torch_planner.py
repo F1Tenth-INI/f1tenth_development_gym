@@ -3,15 +3,19 @@
 Same sampling, car model (ODE:pacejka), costs and weighting as the JAX version, but runs on any
 PyTorch device: Intel GPUs (integrated Arc, e.g. Core Ultra 'xpu'), NVIDIA ('cuda'), Apple ('mps') or the CPU.
 
-Device: set MPPI_TORCH_DEVICE (xpu, cuda, mps, cpu). Default: the first available of xpu, cuda, mps, cpu.
-torch.compile: set MPPI_TORCH_COMPILE=1 / 0. Default: on for GPUs, off on the CPU. It fuses the ~100 small
-kernels of every car step into a few, which matters most on a GPU. The car step and the cost are compiled when
-the planner is created (about a minute; cached on disk for later runs). On XPU it needs the Triton XPU backend
-that ships with the PyTorch XPU wheels; if compiling fails the planner falls back to eager mode.
+Settings (utilities/Settings.py, also as --MPPI_TORCH_... on the command line):
+  MPPI_TORCH_DEVICE: 'xpu', 'cuda', 'mps' or 'cpu'. None: the first available of xpu, cuda, mps, cpu.
+  MPPI_TORCH_COMPILE: torch.compile the car model and the cost. None: on for GPUs, off on the CPU. It fuses the
+    ~100 small kernels of every car step into a few, which matters most on a GPU. On XPU it needs the Triton XPU
+    backend that ships with the PyTorch XPU wheels; if compiling fails the planner falls back to eager mode.
+  MPPI_TORCH_COMPILE_STEPS: horizon steps per compiled call. The horizon loop is unrolled inside a compiled call,
+    so more steps mean fewer calls from Python (faster) but a longer compile. Compiling happens when the planner
+    is created and is cached on disk for later runs.
 
 Intel GPU install: pip install torch --index-url https://download.pytorch.org/whl/xpu
 """
 import os
+from functools import partial
 
 import numpy as np
 import torch
@@ -70,7 +74,7 @@ CAR_PARAM_NAMES = ['mu', 'lf', 'lr', 'h_cg', 'm', 'I_z', 'g', 'B_f', 'C_f', 'D_f
 
 
 def select_device():
-    requested = os.environ.get('MPPI_TORCH_DEVICE')
+    requested = getattr(Settings, 'MPPI_TORCH_DEVICE', None)
     if requested:
         return torch.device(requested)
     if hasattr(torch, 'xpu') and torch.xpu.is_available():
@@ -172,14 +176,28 @@ def car_dynamics_pacejka_torch(state, control, p, dt, intermediate_steps=1, moto
     return torch.stack([psi_dot, v_x, v_y, psi, torch.cos(psi), torch.sin(psi), s_x, s_y, slip_angle, delta], dim=-1)
 
 
-def car_rollout_torch(s0, Q, p, dt, intermediate_steps=1, motor_pid=False, step_fn=car_dynamics_pacejka_torch):
-    """s0 (B, 10), Q (B, H, 2) -> trajectory (B, H, 10), the states after each control."""
+def car_rollout_chunk_torch(s0, Q, p, dt, intermediate_steps=1, motor_pid=False):
+    """s0 (B, 10), Q (B, H, 2) -> trajectory (B, H, 10), the states after each control. Unrolled when compiled."""
     states = []
     s = s0
     for t in range(Q.shape[1]):
-        s = step_fn(s, Q[:, t], p, dt, intermediate_steps, motor_pid)
+        s = car_dynamics_pacejka_torch(s, Q[:, t], p, dt, intermediate_steps, motor_pid)
         states.append(s)
     return torch.stack(states, dim=1)
+
+
+def car_rollout_torch(s0, Q, p, dt, intermediate_steps=1, motor_pid=False, chunk_fn=None, chunk_steps=1):
+    """Rollout in chunks of chunk_steps horizon steps, each one call of chunk_fn (e.g. a compiled
+    car_rollout_chunk_torch). Without chunk_fn the whole horizon is one eager call."""
+    if chunk_fn is None:
+        return car_rollout_chunk_torch(s0, Q, p, dt, intermediate_steps, motor_pid)
+    parts = []
+    s = s0
+    for start in range(0, Q.shape[1], chunk_steps):
+        traj = chunk_fn(s, Q[:, start:start + chunk_steps], p, dt, intermediate_steps, motor_pid)
+        parts.append(traj)
+        s = traj[:, -1]
+    return torch.cat(parts, dim=1)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -295,9 +313,9 @@ def cost_batch_sequence_torch(state_batch, Q_batch, waypoints, w, wall_map):
 
 def mppi_rollouts_torch(state, base_Q, noise, sent_controls, control_limits, waypoints, w, wall_map, p,
                         delay_steps, dt, intermediate_steps, motor_pid,
-                        step_fn=car_dynamics_pacejka_torch, cost_fn=cost_batch_sequence_torch):
+                        rollout_fn=car_rollout_torch, cost_fn=cost_batch_sequence_torch):
     """Samples around base_Q, rolls them out and returns (weighted plan, its trajectory, rollouts, total costs).
-    step_fn and cost_fn may be torch.compile'd versions of car_dynamics_pacejka_torch and cost_batch_sequence_torch."""
+    rollout_fn and cost_fn may use torch.compile'd code (see MPPILiteTorchPlanner)."""
     batch_size = noise.shape[0]
     Q_batch = base_Q[None].expand(batch_size, -1, -1) + noise
     Q_batch = torch.minimum(torch.maximum(Q_batch, control_limits[0]), control_limits[1])
@@ -306,13 +324,12 @@ def mppi_rollouts_torch(state, base_Q, noise, sent_controls, control_limits, way
         Q_batch = torch.cat([sent_controls[None].expand(batch_size, -1, -1), Q_batch[:, delay_steps:]], dim=1)
 
     s_batch = state[None].expand(batch_size, -1)
-    traj_batch = car_rollout_torch(s_batch, Q_batch, p, dt, intermediate_steps, motor_pid, step_fn)
+    traj_batch = rollout_fn(s_batch, Q_batch, p, dt, intermediate_steps, motor_pid)
     total_cost = cost_fn(traj_batch, Q_batch, waypoints, w, wall_map).sum(dim=1)
 
     weights = torch.softmax(-(total_cost - total_cost.min()) / w['temperature'], dim=0)
     Q_sequence = (Q_batch * weights[:, None, None]).sum(dim=0)
-    optimal_trajectory = car_rollout_torch(state[None], Q_sequence[None], p, dt, intermediate_steps, motor_pid,
-                                           step_fn)[0]
+    optimal_trajectory = rollout_fn(state[None], Q_sequence[None], p, dt, intermediate_steps, motor_pid)[0]
     return Q_sequence, optimal_trajectory, traj_batch, total_cost
 
 
@@ -382,14 +399,18 @@ class MPPILiteTorchPlanner(template_planner):
         self.last_Q_sq = torch.zeros((self.horizon, 2), dtype=torch.float32, device=self.device)
         self.sent_controls = torch.zeros((self.delay_steps, 2), dtype=torch.float32, device=self.device)
 
-        compile_setting = os.environ.get('MPPI_TORCH_COMPILE')
-        use_compile = (compile_setting == '1') if compile_setting is not None else self.device.type != 'cpu'
-        # Only the car step and the cost are compiled: compiling the whole unrolled horizon takes minutes
-        self._step_fn, self._cost_fn = car_dynamics_pacejka_torch, cost_batch_sequence_torch
+        compile_setting = getattr(Settings, 'MPPI_TORCH_COMPILE', None)
+        use_compile = bool(compile_setting) if compile_setting is not None else self.device.type != 'cpu'
+        # The rollout is compiled in chunks of compile_steps horizon steps: each chunk is unrolled, so the whole
+        # horizon in one chunk runs fastest but takes minutes to compile
+        self.compile_steps = max(1, int(getattr(Settings, 'MPPI_TORCH_COMPILE_STEPS', 7)))
+        self._rollout_fn, self._cost_fn = car_rollout_torch, cost_batch_sequence_torch
         if use_compile:
             try:
-                self._step_fn = torch.compile(car_dynamics_pacejka_torch, dynamic=False)
+                chunk_fn = torch.compile(car_rollout_chunk_torch, dynamic=False)
+                self._rollout_fn = partial(car_rollout_torch, chunk_fn=chunk_fn, chunk_steps=self.compile_steps)
                 self._cost_fn = torch.compile(cost_batch_sequence_torch, dynamic=False)
+                print(f'torch.compile on, {self.compile_steps} horizon steps per compiled call')
             except Exception as e:  # torch.compile not supported on this platform
                 print(f'torch.compile unavailable ({e}), running eagerly')
 
@@ -403,10 +424,10 @@ class MPPILiteTorchPlanner(template_planner):
         try:
             self._run(dummy_state, dummy_waypoints)
         except Exception as e:
-            if self._step_fn is car_dynamics_pacejka_torch:
+            if self._rollout_fn is car_rollout_torch:
                 raise
             print(f'torch.compile failed ({type(e).__name__}: {e}), running eagerly')
-            self._step_fn, self._cost_fn = car_dynamics_pacejka_torch, cost_batch_sequence_torch
+            self._rollout_fn, self._cost_fn = car_rollout_torch, cost_batch_sequence_torch
             self._run(dummy_state, dummy_waypoints)
         self._synchronize()
 
@@ -432,7 +453,7 @@ class MPPILiteTorchPlanner(template_planner):
         Q_sequence, optimal_trajectory, traj_batch, total_cost = mppi_rollouts_torch(
             state, base_Q, noise, self.sent_controls, self.control_limits, waypoints, self.cost_weights,
             self.wall_map, self.car_params, self.delay_steps, self.dt, self.intermediate_steps, self.motor_pid,
-            self._step_fn, self._cost_fn)
+            self._rollout_fn, self._cost_fn)
 
         if self.plan_filter_window > 1:
             Q_sequence, optimal_trajectory = self._filter_plan(state, Q_sequence, optimal_trajectory, waypoints)

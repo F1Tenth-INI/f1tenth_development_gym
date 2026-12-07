@@ -18,6 +18,10 @@ class Settings():
 
     # Controller Settings
     CONTROLLER = 'rpgd-lite-jax' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'mppi-lite-torch', 'sac_agent', 'rpgd-lite-jax', 'example'
+    # mppi-lite-torch
+    MPPI_TORCH_DEVICE = None  # 'xpu' (Intel GPU), 'cuda', 'mps' or 'cpu'. None: first available of xpu, cuda, mps, cpu
+    MPPI_TORCH_COMPILE = None  # torch.compile the car model and cost. None: on for GPUs, off on the CPU
+    MPPI_TORCH_COMPILE_STEPS = 7  # Horizon steps per compiled call. More: fewer calls (faster) but longer compile. Best a divisor of the horizon (35): a shorter last chunk is compiled separately
     MOTOR_PID_IN_CAR_MODEL = False  # If True: control[1] is desired speed and PI is used. If False: control[1] is direct acceleration.
 
     TIMESTEP_CONTROL = 0.04    # Multiple of 0.01; how often to recalculate control input
