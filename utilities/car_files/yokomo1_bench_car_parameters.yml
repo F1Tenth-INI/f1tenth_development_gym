@@ -1,7 +1,7 @@
 # Bench measurements 2026-11-03 06:42 from yokomo1_bench.yml, base yokomo1_car_parameters.yml
 # Yokomo1 — parameters used by jax_pacejka / ODE_TF and simulation geometry
 
-mu: 0.57153  # bench
+mu: 0.50153  # bench
 
 lf: 0.13463  # bench
 lr: 0.12137  # bench
@@ -14,8 +14,8 @@ g: 9.81  # gravity [m/s²]
 width: 0.19  # bench
 length: 0.41  # bench
 
-s_min: -0.45369  # bench
-s_max: 0.41887  # bench
+s_min: -0.41369  # bench
+s_max: 0.40087  # bench
 sv_min: -3.2
 sv_max: 3.2
 

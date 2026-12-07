@@ -129,6 +129,14 @@ class Settings():
     
     TRUNCATE_ON_LEAVE_TRACK = True
     LEAVE_TRACK_SLACK = 0.08  # [m] Frenet overshoot past border before truncate
+    # "Ouch" on /sound/play_string and a reason on /gym_bridge/crash.
+    # Off by default. Turn on with ANNOUNCE_CRASHES = True, or launch
+    # sim_args:="--ANNOUNCE_CRASHES True". The two lines below can each be False.
+    ANNOUNCE_CRASHES = False
+    ANNOUNCE_BORDER_CRASH = True   # virtual: car past the waypoint track border
+    ANNOUNCE_IMU_CRASH = True      # real: horizontal IMU acceleration above the next value
+    IMU_CRASH_ACCEL = 12.0         # [m/s^2] horizontal acceleration counted as a crash
+    CRASH_ANNOUNCE_REPEAT_S = 3.0  # [s] say it again while the crash is still true
     RESET_ON_DONE = True  # Reset the environment when done
     RESPAWN_ON_RESET = False  # If True, respawn to state N timesteps ago instead of complete reset
     RESPAWN_SETBACK_TIMESTEPS = 50  # Number of timesteps to go back when respawning

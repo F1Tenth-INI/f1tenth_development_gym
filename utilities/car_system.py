@@ -18,6 +18,7 @@ Observation naming:
 """
 
 import os
+import time
 from collections import deque
 from typing import Any, Optional
 
@@ -124,6 +125,7 @@ class CarSystem:
         self.reward_components = {}
         self.episode_done = False
         self.episode_truncated = False
+        self._control_time_window = []
 
     def _init_observation_state(self) -> None:
         self.car_state = np.ones(len(STATE_VARIABLES))
@@ -529,6 +531,25 @@ class CarSystem:
             u_safe[1]
         )
 
+    def _log_control_time(self, control_time_ms: float) -> None:
+        """Print mean and max planner time every 100 planning steps.
+
+        Idle steps (autonomous driving off) are left out so they do not pull the average down.
+        """
+        if not getattr(self.planner, "autonomous_driving", True):
+            return
+        window = self._control_time_window
+        window.append(control_time_ms)
+        if len(window) < 100:
+            return
+        print(
+            f"Control time (state -> control) over the last {len(window)} steps: "
+            f"average {sum(window) / len(window):.2f} ms, max {max(window):.2f} ms "
+            f"(control period {Settings.TIMESTEP_CONTROL * 1e3:.0f} ms)",
+            flush=True,
+        )
+        window.clear()
+
     def process_observation(self, driver_observation):
         self._lap_finished = False
         self.env_state = driver_observation.get("env_state")
@@ -540,9 +561,11 @@ class CarSystem:
 
         if self.planner is not None:
             # CONTROL STEP
+            t_control_start = time.perf_counter()
             self.angular_control, self.translational_control = self.planner.process_observation(
                 self.controller_observation
             )
+            self._log_control_time((time.perf_counter() - t_control_start) * 1e3)
             self._sync_planner_recording_dicts()
             self._apply_cbf_safety_filter()
             self._apply_mpc_safety_filter()
