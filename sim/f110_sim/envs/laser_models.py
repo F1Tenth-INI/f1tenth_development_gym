@@ -158,9 +158,10 @@ def trace_ray(x, y, theta_index, sines, cosines, eps, orig_x, orig_y, orig_c, or
     
     return total_dist
 
-# LiDAR mounting offset of the simulated car (car frame). Opponent bodies that are
-# ray-cast into a scan afterwards (ray_cast) must use the same scan origin, see
-# lidar_pose_from_car_pose.
+# Default LiDAR mounting offset (car frame), used when ScanSimulator2D.scan gets no
+# offset. The gym passes lidar_x of the simulated car's file (utilities/lidar_simulator.py).
+# Opponent bodies that are ray-cast into a scan afterwards (ray_cast) must use the
+# same scan origin, see lidar_pose_from_car_pose.
 SIM_LIDAR_OFFSET_X = 0.2
 SIM_LIDAR_OFFSET_Y = 0.0
 
@@ -189,12 +190,8 @@ def get_scan(pose, theta_dis, fov, num_beams, theta_index_increment, sines, cosi
         Returns:
             scan (numpy.ndarray(n, )): resulting laser scan at the pose, n=num_beams
     """
-    # Apply LiDAR mounting offset
-    lidar_offset_x = SIM_LIDAR_OFFSET_X  # LiDAR x offset in car frame
-    lidar_offset_y = SIM_LIDAR_OFFSET_Y  # LiDAR y offset in car frame
-    lidar_x = pose[0] + lidar_offset_x * np.cos(pose[2]) - lidar_offset_y * np.sin(pose[2])
-    lidar_y = pose[1] + lidar_offset_x * np.sin(pose[2]) + lidar_offset_y * np.cos(pose[2])
-    lidar_pose = np.array([lidar_x, lidar_y, pose[2]])
+    # pose is already the scan origin (lidar mount), see ScanSimulator2D.scan
+    lidar_pose = pose
 
     # empty scan array init
     scan = np.empty((num_beams,))
@@ -486,12 +483,13 @@ class ScanSimulator2D(object):
 
         return True
 
-    def scan(self, pose, rng, std_dev=0.01):
+    def scan(self, pose, rng, std_dev=0.01, lidar_offset_x=SIM_LIDAR_OFFSET_X, lidar_offset_y=SIM_LIDAR_OFFSET_Y):
         """
         Perform simulated 2D scan by pose on the given map
 
             Args:
-                pose (numpy.ndarray (3, )): pose of the scan frame (x, y, theta)
+                pose (numpy.ndarray (3, )): car pose (x, y, theta); the scan is taken from
+                    the lidar mount at (lidar_offset_x, lidar_offset_y) in the car frame
                 rng (numpy.random.Generator): random number generator to use for whitenoise in scan, or None
                 std_dev (float, default=0.01): standard deviation of the generated whitenoise in the scan
 
@@ -517,7 +515,8 @@ class ScanSimulator2D(object):
         if pose.shape[0] < 3 or not np.all(np.isfinite(pose[:3])):
             return np.full(self.num_beams, self.max_range, dtype=np.float64)
         
-        scan = get_scan(pose, self.theta_dis, self.fov, self.num_beams, self.theta_index_increment, self.sines, self.cosines, self.eps, self.orig_x, self.orig_y, self.orig_c, self.orig_s, self.map_height, self.map_width, self.map_resolution, self.dt, self.max_range)
+        lidar_pose = lidar_pose_from_car_pose(pose, lidar_offset_x, lidar_offset_y)
+        scan = get_scan(lidar_pose, self.theta_dis, self.fov, self.num_beams, self.theta_index_increment, self.sines, self.cosines, self.eps, self.orig_x, self.orig_y, self.orig_c, self.orig_s, self.map_height, self.map_width, self.map_resolution, self.dt, self.max_range)
 
         if rng is not None:
             noise = rng.normal(0., std_dev, size=self.num_beams)

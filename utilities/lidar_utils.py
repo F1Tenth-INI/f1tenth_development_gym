@@ -1,3 +1,4 @@
+import functools
 import numpy as np
 from utilities.Settings import Settings
 import platform
@@ -163,12 +164,17 @@ def get_points_from_ranges(ranges, angles_rad):
     return np.stack((p1, p2), axis=1)
 
 def get_lidar_offset_x() -> float:
-    """Lidar x offset in the car frame [m] (Settings.LIDAR_OFFSET_X).
-
-    0.20 m matches the simulated lidar (sim/f110_sim/envs/laser_models.py). On the
-    physical car use the base_link -> laser transform (0.27 m on the current car).
+    """Lidar x offset in the car frame [m]: ``lidar_x`` of the controller's car file
+    (Settings.CONTROLLER_CAR_PARAMETER_FILE). The simulated lidar uses ``lidar_x`` of
+    the simulated car's file (utilities/lidar_simulator.py).
     """
-    return float(getattr(Settings, "LIDAR_OFFSET_X", 0.20))
+    return _lidar_x_from_car_file(Settings.CONTROLLER_CAR_PARAMETER_FILE)
+
+
+@functools.lru_cache(maxsize=None)
+def _lidar_x_from_car_file(car_parameter_file: str) -> float:
+    from utilities.car_files.vehicle_parameters import VehicleParameters
+    return float(VehicleParameters(car_parameter_file).lidar_x)
 
 
 # @jit(nopython=True)

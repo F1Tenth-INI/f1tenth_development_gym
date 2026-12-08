@@ -106,7 +106,7 @@ class Settings():
     OPPONENT_TRACKER_MIN_POINTS = 4           # min lidar points to accept an opponent cluster (body at 6 m still has ~12)
     OPPONENT_TRACKER_MIN_SIZE = 0.15          # m, min cluster extent
     OPPONENT_TRACKER_MAX_SIZE = 0.8           # m, max cluster extent (rejects wall fragments)
-    OPPONENT_TRACKER_OPPONENT_SIZE = None     # [width, length] m for box fitting; None: virtual opponent / OPPONENT_CAR_PARAMETER_FILE
+    OPPONENT_TRACKER_OPPONENT_SIZE = [0.28, 0.45]  # [width, length] m for box fitting; None: virtual opponent / OPPONENT_CAR_PARAMETER_FILE
     OPPONENT_TRACKER_GATING_DISTANCE = 1.0    # m, max association distance to the predicted track position
     OPPONENT_TRACKER_CONFIRM_HITS = 3         # detections before a track is reported
     OPPONENT_TRACKER_MAX_MISSED = 12          # drop a track after this many missed updates
@@ -187,7 +187,6 @@ class Settings():
     ##Lidar Settings ##
     LIDAR_COVERED_ANGLE_DEG = 270
     LIDAR_NUM_SCANS = 1080
-    LIDAR_OFFSET_X = 0.20  # m, lidar position ahead of base_link. Sim: 0.20. Physical car: 0.27 (tf base_link->laser)
 
     LIDAR_MODE = 'decimation'  # possible: 'decimation', 'custom indices'
     LIDAR_PROCESSED_ANGLE_DEG = 250  # number or 'max'; 170 corresponds to old "LOOK_FORWARD" option

@@ -49,6 +49,7 @@ steering_multiplier: 1.6  # scales commanded steering (< 1 = less steering)
 # IMU mount in body frame relative to rear axle (x forward, y left)
 imu_x: 0.15
 imu_y: 0.0
+lidar_x: 0.27  # tf base_link -> laser on the physical cars
 
 wheel_radius: 0.05  # drive wheel radius [m]
 motor_command_gain: 11.5  # speed-PI mode only: motor current from commanded speed [A/(m/s)]
