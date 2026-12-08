@@ -37,6 +37,7 @@ class VehicleParameters:
     steering_multiplier: float  # Scales commanded steering angle (values < 1 reduce steering)
     imu_x: float  # IMU offset from rear axle, body x forward [m]
     imu_y: float  # IMU offset from rear axle, body y left [m]
+    lidar_x: float  # Lidar (scan origin) ahead of base_link, body x [m]; physical cars: tf base_link -> laser
     wheel_radius: float  # Drive wheel radius [m]
     motor_command_gain: float  # Motor current from commanded speed [A/(m/s)]
     motor_current_offset: float  # Motor current offset at zero command [A]

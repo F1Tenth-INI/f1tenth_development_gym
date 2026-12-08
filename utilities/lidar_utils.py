@@ -1,3 +1,4 @@
+import functools
 import numpy as np
 from utilities.Settings import Settings
 import platform
@@ -162,6 +163,20 @@ def get_points_from_ranges(ranges, angles_rad):
     p2 = ranges * np.sin(angles_rad)
     return np.stack((p1, p2), axis=1)
 
+def get_lidar_offset_x() -> float:
+    """Lidar x offset in the car frame [m]: ``lidar_x`` of the controller's car file
+    (Settings.CONTROLLER_CAR_PARAMETER_FILE). The simulated lidar uses ``lidar_x`` of
+    the simulated car's file (utilities/lidar_simulator.py).
+    """
+    return _lidar_x_from_car_file(Settings.CONTROLLER_CAR_PARAMETER_FILE)
+
+
+@functools.lru_cache(maxsize=None)
+def _lidar_x_from_car_file(car_parameter_file: str) -> float:
+    from utilities.car_files.vehicle_parameters import VehicleParameters
+    return float(VehicleParameters(car_parameter_file).lidar_x)
+
+
 # @jit(nopython=True)
 def transform_points_from_car_to_global(car_state, points_relative_to_car):
     car_x, car_y = car_state[POSE_X_IDX], car_state[POSE_Y_IDX]
@@ -169,9 +184,8 @@ def transform_points_from_car_to_global(car_state, points_relative_to_car):
     points_dtype = points_relative_to_car.dtype
     R = np.array([[c, -s], [s, c]], dtype=points_dtype)
     
-    # The lidar offset is hardcoded for now as it is the same for all the cars
     # LIDAR offset in car coordinates
-    lidar_offset = np.array([0.20, 0.0], dtype=points_dtype)
+    lidar_offset = np.array([get_lidar_offset_x(), 0.0], dtype=points_dtype)
     
     # Adjust points relative to car by the LIDAR offset
     adjusted_points = points_relative_to_car + lidar_offset

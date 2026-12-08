@@ -5,7 +5,7 @@ from typing import Any, Optional
 import numpy as np
 
 from f110_sim.envs.collision_models import get_vertices
-from f110_sim.envs.laser_models import ScanSimulator2D, ray_cast
+from f110_sim.envs.laser_models import ScanSimulator2D, lidar_pose_from_car_pose, ray_cast
 from utilities.Settings import Settings
 from utilities.car_files.vehicle_parameters import VehicleParameters, car_parameter_file_for_agent
 from utilities.state_utilities import POSE_THETA_IDX, POSE_X_IDX, POSE_Y_IDX
@@ -31,6 +31,7 @@ class LidarSimulator:
 
         param_file = car_parameter_file or Settings.ENV_CAR_PARAMETER_FILE
         self.params = VehicleParameters(param_file).to_dict()
+        self.lidar_x = float(self.params["lidar_x"])   # scan origin ahead of base_link [m]
         ego_params = VehicleParameters(car_parameter_file_for_agent(True))
         opponent_params = VehicleParameters(car_parameter_file_for_agent(False))
         self.ego_length = float(ego_params.length)
@@ -120,7 +121,7 @@ class LidarSimulator:
         if not np.all(np.isfinite(pose)):
             return self.scan_placeholder.copy()
 
-        scan = self._scan_simulator.scan(pose, self.scan_rng)
+        scan = self._scan_simulator.scan(pose, self.scan_rng, lidar_offset_x=self.lidar_x, lidar_offset_y=0.0)
         return self._ray_cast_agents(pose, scan, opponent_poses, opponent_sizes)
 
     def _ray_cast_agents(
@@ -131,11 +132,14 @@ class LidarSimulator:
         opponent_sizes: Optional[list[tuple[float, float]]] = None,
     ) -> np.ndarray:
         new_scan = scan
+        # The map scan is taken from the lidar mount, not from base_link; cast
+        # the opponent bodies from the same origin.
+        lidar_pose = lidar_pose_from_car_pose(pose, self.lidar_x, 0.0)
         for index, opp_pose in enumerate(opponent_poses):
             if opponent_sizes is not None and index < len(opponent_sizes):
                 length, width = opponent_sizes[index]
             else:
                 length, width = self.opponent_length, self.opponent_width
             opp_vertices = get_vertices(opp_pose, length, width)
-            new_scan = ray_cast(pose, new_scan, self._scan_angles, opp_vertices)
+            new_scan = ray_cast(lidar_pose, new_scan, self._scan_angles, opp_vertices)
         return new_scan

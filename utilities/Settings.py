@@ -3,9 +3,9 @@ class Settings():
 
     ## Environment ##
     ENVIRONMENT_NAME = 'Car'  # Car or Quadruped
-    ENV_CAR_PARAMETER_FILE = "yokomo1_car_parameters.yml" # Car parameters for simulated car
+    ENV_CAR_PARAMETER_FILE = "yokomo1_car_parameters.yml" # Car parameters for simulated car (per car: gym_settings_override.yaml)
     SIM_ODE_IMPLEMENTATION = "jax_pacejka"  # Use the implementation  'jax_pacejka' or 'jit_Pacejka' or 'residual': For fast simulation / 'ODE_TF': For SI_Toolkit batch model thats also used in mpc
-    CAR_NAME = "yokomo1"
+    CAR_NAME = "yokomo1"  # per car: racecar/config/<car>/gym_settings_override.yaml
 
     ## Map ##
     MAP_NAME = "RCA1"  # hangar3, hangar9, hangar12, hangar14, hangar16, london3_small, london3_large, ETF1, ini10, icra2022, RCA1, RCA2, IPZ2
@@ -94,18 +94,27 @@ class Settings():
     TERMINATE_ON_VIRTUAL_OPPONENT_COLLISION = True  # End episode with crash penalty on body overlap.
 
     # Opponent tracker: detect/track opponents (real or virtual) from the ego lidar.
-    # Lidar returns inside the track corridor (walls removed via waypoint borders)
-    # are clustered into opponent bodies and tracked frame-to-frame for rel. pos/vel.
+    # Coarse search: lidar hits that are inside the track corridor (waypoint borders)
+    # and away from the static map. Fine evaluation: all hits around each candidate
+    # are re-collected, merged per body and fitted with a box (centre + heading),
+    # then tracked with a constant-velocity Kalman filter.
     OPPONENT_TRACKER_ENABLED = False
-    OPPONENT_TRACKER_WALL_MARGIN = 0.30       # m inside the border still counted as wall
+    OPPONENT_TRACKER_WALL_MARGIN = 0.30       # m inside the border still counted as wall (coarse search)
+    OPPONENT_TRACKER_USE_STATIC_MAP = True    # also reject hits close to non-free cells of the map image
+    OPPONENT_TRACKER_MAP_MARGIN = 0.25        # m, coarse search: min distance of a hit to the static map
+    OPPONENT_TRACKER_MAX_BEAM_ANGLE_DEG = 125.0  # deg, ignore outer beams (own chassis / occlusion-edge artifacts)
+    OPPONENT_TRACKER_MIN_RANGE = 0.40         # m, drop closer hits (physical car: rear beams hit own chassis at ~0.1 m)
     OPPONENT_TRACKER_MAX_RANGE = 8.0          # m, ignore lidar hits beyond this for opponents
     OPPONENT_TRACKER_CLUSTER_GAP = 0.40       # m, max gap between adjacent points in one cluster
     OPPONENT_TRACKER_CLUSTER_ANGULAR_GAP_DEG = 3.0  # deg, max angular gap between beams in one cluster
-    OPPONENT_TRACKER_MIN_POINTS = 1           # min lidar points to accept an opponent cluster
-    OPPONENT_TRACKER_MIN_SIZE = 0.25          # m, min cluster extent (typical opponent body)
-    OPPONENT_TRACKER_MAX_SIZE = 1.5           # m, max cluster extent (rejects wall fragments)
-    OPPONENT_TRACKER_GATING_DISTANCE = 1.5    # m, max frame-to-frame association distance
+    OPPONENT_TRACKER_MIN_POINTS = 4           # min lidar points to accept an opponent cluster (body at 6 m still has ~12)
+    OPPONENT_TRACKER_MIN_SIZE = 0.15          # m, min cluster extent
+    OPPONENT_TRACKER_MAX_SIZE = 0.8           # m, max cluster extent (rejects wall fragments)
+    OPPONENT_TRACKER_OPPONENT_SIZE = [0.28, 0.45]  # [width, length] m for box fitting; None: virtual opponent / OPPONENT_CAR_PARAMETER_FILE
+    OPPONENT_TRACKER_GATING_DISTANCE = 1.0    # m, max association distance to the predicted track position
+    OPPONENT_TRACKER_CONFIRM_HITS = 3         # detections before a track is reported
     OPPONENT_TRACKER_MAX_MISSED = 12          # drop a track after this many missed updates
+    OPPONENT_TRACKER_MAX_SPEED = 10.0         # m/s, cap on the tracked opponent speed
     OPPONENT_TRACKER_HISTORY_LEN = 25         # closest-opponent frames remembered for the policy
     
     # Stop sim / recording after N completed laps (None = use SIMULATION_LENGTH only).
@@ -216,7 +225,7 @@ class Settings():
     SYSID_SPEED_MAX = 4.5             # [m/s] highest speed any maneuver asks for
     SYSID_RECORDING_FOLDER = "./ExperimentRecordings/Sysid/"
 
-    CONTROLLER_CAR_PARAMETER_FILE = "yokomo1_car_parameters.yml"  # Car parameters for future state estimation (might derrive from the GYM_CAR_PARAMETER_FILE) for simulationg "wrong" model
+    CONTROLLER_CAR_PARAMETER_FILE = "yokomo1_car_parameters.yml"  # per car: gym_settings_override.yaml. Car parameters for future state estimation (might derrive from the GYM_CAR_PARAMETER_FILE) for simulationg "wrong" model
     ODE_MODEL_OF_CAR_DYNAMICS = 'ODE:ks_pacejka'  # Its the model that the predictor uses. Only used for mpc predictions, if ODE predictor chosen
     
     NUM_TRAJECTORIES_TO_PLOT = 20
@@ -333,6 +342,9 @@ class Settings():
     SAC_UDT_REF_SIM_FREQUENCY = 200.0
     # SAC replay minibatch size (samples per gradient step on the learner).
     SAC_BATCH_SIZE = 256
+    # torch intra-op threads for the learner (None = torch default = all logical CPUs).
+    # On the Core Ultra 7 255H (6P+8E+2LPE) the default of 16 runs ~10x slower than 8-12.
+    SAC_LEARNER_TORCH_THREADS = 8
     # Multi-step TD: critic target uses an n-step return instead of 1-step Bellman.
     # 1 = classic SAC. Typical values 3–5; larger n reduces bias, increases variance.
     SAC_N_STEP = 1
@@ -408,3 +420,45 @@ class Settings():
         print(f"Settings snapshot saved to {out_path}")
 
 
+def _car_settings_override_path():
+    """Per-car override file, or None.
+
+    GYM_SETTINGS_OVERRIDE=<path> names it directly. Otherwise, on a car of the
+    f1tenth_system workspace (RACECAR_CAR_NAME set), it is
+    racecar/config/<RACECAR_CAR_NAME>/gym_settings_override.yaml next to this gym.
+    """
+    explicit = os.environ.get("GYM_SETTINGS_OVERRIDE", "").strip()
+    if explicit:
+        return explicit
+    car = os.environ.get("RACECAR_CAR_NAME", "").strip()
+    if not car:
+        return None
+    gym_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = os.path.join(gym_root, "..", "..", "racecar", "config", car, "gym_settings_override.yaml")
+    return os.path.normpath(path) if os.path.isfile(path) else None
+
+
+def apply_car_settings_override():
+    """Apply the per-car override file (see _car_settings_override_path) to Settings.
+
+    Runs once on import, before any --sim-args, so command-line overrides still win.
+    Keys must already exist in Settings (catches typos).
+    """
+    path = _car_settings_override_path()
+    if path is None:
+        return
+    import yaml
+    with open(path, "r") as f:
+        overrides = yaml.safe_load(f) or {}
+    unknown = [k for k in overrides if not hasattr(Settings, k)]
+    if unknown:
+        raise ValueError(f"{path}: unknown Settings keys {unknown}")
+    for key, value in overrides.items():
+        setattr(Settings, key, value)
+    Settings.recalculate_paths()
+    Settings.CAR_SETTINGS_OVERRIDE_FILE = path
+    print(f"Settings: per-car overrides from {path}: "
+          + ", ".join(f"{k}={v}" for k, v in overrides.items()))
+
+
+apply_car_settings_override()
