@@ -99,3 +99,5 @@ TrainingLite/Visualization/.viz_browser_heartbeat
 AnalyseData/mINITank/
 Control_Toolkit_ASF/Controllers/MPCAcados/c_generated_code/
 
+
+rosbags/

@@ -90,18 +90,27 @@ class Settings():
     TERMINATE_ON_VIRTUAL_OPPONENT_COLLISION = True  # End episode with crash penalty on body overlap.
 
     # Opponent tracker: detect/track opponents (real or virtual) from the ego lidar.
-    # Lidar returns inside the track corridor (walls removed via waypoint borders)
-    # are clustered into opponent bodies and tracked frame-to-frame for rel. pos/vel.
+    # Coarse search: lidar hits that are inside the track corridor (waypoint borders)
+    # and away from the static map. Fine evaluation: all hits around each candidate
+    # are re-collected, merged per body and fitted with a box (centre + heading),
+    # then tracked with a constant-velocity Kalman filter.
     OPPONENT_TRACKER_ENABLED = False
-    OPPONENT_TRACKER_WALL_MARGIN = 0.30       # m inside the border still counted as wall
+    OPPONENT_TRACKER_WALL_MARGIN = 0.30       # m inside the border still counted as wall (coarse search)
+    OPPONENT_TRACKER_USE_STATIC_MAP = True    # also reject hits close to non-free cells of the map image
+    OPPONENT_TRACKER_MAP_MARGIN = 0.25        # m, coarse search: min distance of a hit to the static map
+    OPPONENT_TRACKER_MAX_BEAM_ANGLE_DEG = 125.0  # deg, ignore outer beams (own chassis / occlusion-edge artifacts)
+    OPPONENT_TRACKER_MIN_RANGE = 0.40         # m, drop closer hits (physical car: rear beams hit own chassis at ~0.1 m)
     OPPONENT_TRACKER_MAX_RANGE = 8.0          # m, ignore lidar hits beyond this for opponents
     OPPONENT_TRACKER_CLUSTER_GAP = 0.40       # m, max gap between adjacent points in one cluster
     OPPONENT_TRACKER_CLUSTER_ANGULAR_GAP_DEG = 3.0  # deg, max angular gap between beams in one cluster
-    OPPONENT_TRACKER_MIN_POINTS = 1           # min lidar points to accept an opponent cluster
-    OPPONENT_TRACKER_MIN_SIZE = 0.25          # m, min cluster extent (typical opponent body)
-    OPPONENT_TRACKER_MAX_SIZE = 1.5           # m, max cluster extent (rejects wall fragments)
-    OPPONENT_TRACKER_GATING_DISTANCE = 1.5    # m, max frame-to-frame association distance
+    OPPONENT_TRACKER_MIN_POINTS = 4           # min lidar points to accept an opponent cluster (body at 6 m still has ~12)
+    OPPONENT_TRACKER_MIN_SIZE = 0.15          # m, min cluster extent
+    OPPONENT_TRACKER_MAX_SIZE = 0.8           # m, max cluster extent (rejects wall fragments)
+    OPPONENT_TRACKER_OPPONENT_SIZE = None     # [width, length] m for box fitting; None: virtual opponent / OPPONENT_CAR_PARAMETER_FILE
+    OPPONENT_TRACKER_GATING_DISTANCE = 1.0    # m, max association distance to the predicted track position
+    OPPONENT_TRACKER_CONFIRM_HITS = 3         # detections before a track is reported
     OPPONENT_TRACKER_MAX_MISSED = 12          # drop a track after this many missed updates
+    OPPONENT_TRACKER_MAX_SPEED = 10.0         # m/s, cap on the tracked opponent speed
     OPPONENT_TRACKER_HISTORY_LEN = 25         # closest-opponent frames remembered for the policy
     
     # Stop sim / recording after N completed laps (None = use SIMULATION_LENGTH only).
@@ -178,6 +187,7 @@ class Settings():
     ##Lidar Settings ##
     LIDAR_COVERED_ANGLE_DEG = 270
     LIDAR_NUM_SCANS = 1080
+    LIDAR_OFFSET_X = 0.20  # m, lidar position ahead of base_link. Sim: 0.20. Physical car: 0.27 (tf base_link->laser)
 
     LIDAR_MODE = 'decimation'  # possible: 'decimation', 'custom indices'
     LIDAR_PROCESSED_ANGLE_DEG = 250  # number or 'max'; 170 corresponds to old "LOOK_FORWARD" option

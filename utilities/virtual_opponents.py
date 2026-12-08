@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from f110_sim.envs.collision_models import collision, get_vertices
-from f110_sim.envs.laser_models import ray_cast
+from f110_sim.envs.laser_models import lidar_pose_from_car_pose, ray_cast
 from utilities.Settings import Settings
 from utilities.map_scale import (
     processed_waypoint_count_at_scale,
@@ -466,9 +466,13 @@ class VirtualOpponents:
         )
         scan = np.asarray(scan, dtype=np.float64).copy()
         scan_angles = self._ensure_scan_angles()
+        # Cast from the lidar mount (the scan origin), not from base_link.
+        from utilities.lidar_utils import get_lidar_offset_x
+
+        lidar_pose = lidar_pose_from_car_pose(ego_pose, get_lidar_offset_x(), 0.0)
 
         for opponent in self.opponents:
-            scan = ray_cast(ego_pose, scan, scan_angles, opponent.current_vertices())
+            scan = ray_cast(lidar_pose, scan, scan_angles, opponent.current_vertices())
         return scan
 
     def get_poses(self) -> np.ndarray:

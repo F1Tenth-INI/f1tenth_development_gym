@@ -5,7 +5,7 @@ from typing import Any, Optional
 import numpy as np
 
 from f110_sim.envs.collision_models import get_vertices
-from f110_sim.envs.laser_models import ScanSimulator2D, ray_cast
+from f110_sim.envs.laser_models import ScanSimulator2D, lidar_pose_from_car_pose, ray_cast
 from utilities.Settings import Settings
 from utilities.car_files.vehicle_parameters import VehicleParameters, car_parameter_file_for_agent
 from utilities.state_utilities import POSE_THETA_IDX, POSE_X_IDX, POSE_Y_IDX
@@ -131,11 +131,14 @@ class LidarSimulator:
         opponent_sizes: Optional[list[tuple[float, float]]] = None,
     ) -> np.ndarray:
         new_scan = scan
+        # The map scan is taken from the lidar mount, not from base_link; cast
+        # the opponent bodies from the same origin.
+        lidar_pose = lidar_pose_from_car_pose(pose)
         for index, opp_pose in enumerate(opponent_poses):
             if opponent_sizes is not None and index < len(opponent_sizes):
                 length, width = opponent_sizes[index]
             else:
                 length, width = self.opponent_length, self.opponent_width
             opp_vertices = get_vertices(opp_pose, length, width)
-            new_scan = ray_cast(pose, new_scan, self._scan_angles, opp_vertices)
+            new_scan = ray_cast(lidar_pose, new_scan, self._scan_angles, opp_vertices)
         return new_scan

@@ -162,6 +162,15 @@ def get_points_from_ranges(ranges, angles_rad):
     p2 = ranges * np.sin(angles_rad)
     return np.stack((p1, p2), axis=1)
 
+def get_lidar_offset_x() -> float:
+    """Lidar x offset in the car frame [m] (Settings.LIDAR_OFFSET_X).
+
+    0.20 m matches the simulated lidar (sim/f110_sim/envs/laser_models.py). On the
+    physical car use the base_link -> laser transform (0.27 m on the current car).
+    """
+    return float(getattr(Settings, "LIDAR_OFFSET_X", 0.20))
+
+
 # @jit(nopython=True)
 def transform_points_from_car_to_global(car_state, points_relative_to_car):
     car_x, car_y = car_state[POSE_X_IDX], car_state[POSE_Y_IDX]
@@ -169,9 +178,8 @@ def transform_points_from_car_to_global(car_state, points_relative_to_car):
     points_dtype = points_relative_to_car.dtype
     R = np.array([[c, -s], [s, c]], dtype=points_dtype)
     
-    # The lidar offset is hardcoded for now as it is the same for all the cars
     # LIDAR offset in car coordinates
-    lidar_offset = np.array([0.20, 0.0], dtype=points_dtype)
+    lidar_offset = np.array([get_lidar_offset_x(), 0.0], dtype=points_dtype)
     
     # Adjust points relative to car by the LIDAR offset
     adjusted_points = points_relative_to_car + lidar_offset

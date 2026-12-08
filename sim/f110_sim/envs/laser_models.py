@@ -158,6 +158,22 @@ def trace_ray(x, y, theta_index, sines, cosines, eps, orig_x, orig_y, orig_c, or
     
     return total_dist
 
+# LiDAR mounting offset of the simulated car (car frame). Opponent bodies that are
+# ray-cast into a scan afterwards (ray_cast) must use the same scan origin, see
+# lidar_pose_from_car_pose.
+SIM_LIDAR_OFFSET_X = 0.2
+SIM_LIDAR_OFFSET_Y = 0.0
+
+
+def lidar_pose_from_car_pose(pose, offset_x=SIM_LIDAR_OFFSET_X, offset_y=SIM_LIDAR_OFFSET_Y):
+    """Scan origin [x, y, theta] for a car pose [x, y, theta]."""
+    c, s = np.cos(pose[2]), np.sin(pose[2])
+    return np.array(
+        [pose[0] + offset_x * c - offset_y * s, pose[1] + offset_x * s + offset_y * c, pose[2]],
+        dtype=np.float64,
+    )
+
+
 @njit(cache=True)
 def get_scan(pose, theta_dis, fov, num_beams, theta_index_increment, sines, cosines, eps, orig_x, orig_y, orig_c, orig_s, height, width, resolution, dt, max_range):
     """
@@ -174,8 +190,8 @@ def get_scan(pose, theta_dis, fov, num_beams, theta_index_increment, sines, cosi
             scan (numpy.ndarray(n, )): resulting laser scan at the pose, n=num_beams
     """
     # Apply LiDAR mounting offset
-    lidar_offset_x = 0.2  # LiDAR x offset in car frame
-    lidar_offset_y = 0.0  # LiDAR y offset in car frame
+    lidar_offset_x = SIM_LIDAR_OFFSET_X  # LiDAR x offset in car frame
+    lidar_offset_y = SIM_LIDAR_OFFSET_Y  # LiDAR y offset in car frame
     lidar_x = pose[0] + lidar_offset_x * np.cos(pose[2]) - lidar_offset_y * np.sin(pose[2])
     lidar_y = pose[1] + lidar_offset_x * np.sin(pose[2]) + lidar_offset_y * np.cos(pose[2])
     lidar_pose = np.array([lidar_x, lidar_y, pose[2]])
