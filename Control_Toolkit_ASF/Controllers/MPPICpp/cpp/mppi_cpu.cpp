@@ -75,7 +75,6 @@ void ThreadPool::parallel_for(int n, const std::function<void(int)>& fn) {
     done_cv_.wait(lock, [&] { return done_.load() == n; });
 }
 
-namespace {
 // Default: leave cores free for the Python thread that calls plan(), the renderer and other processes. Using all
 // of them makes a step wait whenever the OS hands a worker's core to someone else mid-sample.
 int resolve_threads(int n) {
@@ -84,7 +83,6 @@ int resolve_threads(int n) {
     if (hw <= 0) return 1;
     return hw >= 8 ? hw - 2 : std::max(hw - 1, 1);
 }
-}  // namespace
 
 MPPICpu::MPPICpu(int n_threads, const PlannerConfig& config, const CarParams& car_params, const CostWeights& weights,
                  const float* wall_distance, int wall_height, int wall_width, const float wall_meta[5],

@@ -1,5 +1,6 @@
 # Builds the Python module of mppi-cpp. See ../build.sh.
-#   -DMPPI_BACKEND=cpu  (default): mppi_cpu_ext, plain C++ threads, any C++17 compiler (gcc, clang, Apple clang, MSVC)
+#   -DMPPI_BACKEND=cpu  (default): mppi_cpu_ext, plain C++ threads, any C++17 compiler (gcc, clang, Apple clang, MSVC).
+#                                  Also has the RPGD planner (rpgd-cpp).
 #   -DMPPI_BACKEND=sycl          : mppi_sycl_ext, Intel GPUs, needs CMAKE_CXX_COMPILER=icpx (Intel oneAPI DPC++)
 cmake_minimum_required(VERSION 3.20)
 project(mppi_cpp LANGUAGES CXX)
@@ -33,7 +34,7 @@ if(MPPI_BACKEND STREQUAL "sycl")
   target_link_options(${MODULE} PRIVATE ${SYCL_FLAGS})
 elseif(MPPI_BACKEND STREQUAL "cpu")
   set(MODULE mppi_cpu_ext)
-  nanobind_add_module(${MODULE} NB_STATIC bindings.cpp mppi_cpu.cpp)
+  nanobind_add_module(${MODULE} NB_STATIC bindings.cpp mppi_cpu.cpp rpgd_cpu.cpp)
   find_package(Threads REQUIRED)
   target_link_libraries(${MODULE} PRIVATE Threads::Threads)
   if(NOT MSVC)

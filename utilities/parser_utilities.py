@@ -54,6 +54,7 @@ _CONTROLLER_CHOICES = [
     "mppi-c",
     "rpgd-lite-jax",
     "mppi-cpp",
+    "rpgd-cpp",
     "mpc-acados",
     "example",
     "sac_agent",

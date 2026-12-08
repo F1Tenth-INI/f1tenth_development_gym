@@ -1,4 +1,4 @@
-# mppi-cpp: MPPI Lite in C++
+# mppi-cpp / rpgd-cpp: MPPI Lite and RPGD Lite in C++
 
 MPPI Lite (same sampling, `ODE:pacejka` car model, costs and weighting as `mppi-lite-jax`) in C++, with two
 backends:
@@ -7,6 +7,8 @@ backends:
 |---|---|---|
 | `cpu` | any CPU: macOS (Apple Silicon or Intel), Linux, the car | a C++17 compiler (Xcode command line tools, gcc, clang) |
 | `sycl` | Intel GPUs (e.g. integrated Arc of Core Ultra), or the CPU | Intel oneAPI DPC++ (`icpx`), Linux/Windows |
+
+The cpu module also has `rpgd-cpp`, a port of `rpgd-lite-jax` (see [RPGD](#rpgd-cpp) below).
 
 ## Build
 
@@ -27,6 +29,7 @@ This puts `mppi_cpu_ext*.so` / `mppi_sycl_ext*.so` next to `mppi_cpp_planner.py`
 python run.py --CONTROLLER mppi-cpp                              # sycl if built and loadable, else cpu
 python run.py --CONTROLLER mppi-cpp --MPPI_CPP_BACKEND cpu --MPPI_CPP_THREADS 4
 python run.py --CONTROLLER mppi-cpp --MPPI_CPP_BACKEND sycl --MPPI_CPP_DEVICE gpu   # after setvars.sh
+python run.py --CONTROLLER rpgd-cpp                              # cpu module, MPPI_CPP_THREADS applies too
 ```
 
 On a 4-core cloud CPU (Linux): cpu backend ~2 ms per control step, sycl backend on the CPU (OpenCL) ~0.8 ms
@@ -38,6 +41,38 @@ every sample is done, so a worker whose core the OS gives to another process mid
 scheduler time slice (10-60 ms seen on macOS). Leaving cores free for the sim, the renderer and the browser avoids
 most of that. The pool also does not wait for workers that wake up late: they find no samples left.
 
+## rpgd-cpp
+
+Port of `rpgd-lite-jax` (`MPPILite/rpgd_jax_planner.py`): same population (8 plans of 40 steps, 4 elites,
+resampling every 5 steps, time shift), same 10 Adam steps per control step (gradient clipped to +-5, learning rate
+0.01, controls clipped to [-0.4, 0.4] x [-10, 10]), same car model (1 Euler step per 0.04 s) and cost with the RPGD
+weights.
+
+- The gradient of each plan's total cost comes from reverse-mode automatic differentiation (`mppi_core/ad.hpp`): the
+  same templated car model and cost code as MPPI, run with a `Var` type that records each operation on a tape, then
+  one backward pass. Its conventions follow JAX: `stop_gradient` on the rolling and cornering resistance
+  (`detach`), half the gradient to each side at `clip` / `min` / `max` ties, the branch taken for `where`.
+- The plans are optimized in parallel, one thread pool task per plan (its 10 Adam steps and the final cost).
+  More threads than plans are not used.
+- The population management (elites, time shift, resampling, Adam state shifts, warm start) is the JAX planner's
+  code in numpy, in `rpgd_cpp_planner.py`. The random numbers differ (numpy instead of `jax.random`), so the two
+  planners only match for the same input plans.
+
+Compared to JAX, for identical inputs (12 track positions x 8 plans, RCA1): costs match to ~6e-7 relative,
+gradients to ~7e-5 relative; after the 10 Adam steps the plans differ by < 1e-5 (float32 summation order). Also
+in 2400 plans from hard states (at the track edge, sliding, steering at its limit, nearly stopped) only 5 gradients
+differ by more than 1e-3 relative: float rounding there flips a branch (e.g. `v_x < v_min`) in one of the two.
+
+On an 8-core/16-thread i9 (macOS): the optimization takes ~1.1 ms in C++ vs ~14 ms in JAX; a full control step
+~1.5 ms vs ~21 ms (the JAX planner also rolls out all plans again for rendering). One cost + gradient of a
+40-step plan takes ~75 us, so the time is the 10 sequential gradient steps of one plan.
+
+In the sim (RCA1, `--CONTROL_DELAY 0.08`, 1500 steps from random starts) both drive ~22-23 s laps and both
+sometimes hit a wall: rpgd-cpp in 4 of 12 runs, rpgd-lite-jax in 3 of 12. That is RPGD Lite itself, not the port.
+
+Not ported: the residual car model (`MODEL_TYPE = 'residual'`, off by default) and the 4-substep rendering of the best
+plan's trajectory (rpgd-cpp draws the 1-substep trajectory that the cost uses).
+
 ## Layout
 
 | File | |
@@ -46,16 +81,23 @@ most of that. The pool also does not wait for workers that wake up late: they fi
 | `cpp/mppi_core/cost.hpp` | Stage, terminal and smoothness costs, wall map, port of `shared_cost_jax.py` |
 | `cpp/mppi_core/rng.hpp` | Counter-based RNG (Philox): every sample draws its own noise, no shared state |
 | `cpp/mppi_core/mppi.hpp` | One sample's rollout and cost, and the plan's trajectory: shared by both backends |
+| `cpp/mppi_core/ad.hpp` | Reverse-mode automatic differentiation (tape) for the templated car model and cost |
+| `cpp/mppi_core/rpgd.hpp` | RPGD: one plan's cost, its gradient, the Adam steps |
 | `cpp/mppi_cpu.cpp` | cpu backend: samples on a persistent thread pool, weighting on the calling thread |
 | `cpp/mppi_sycl.cpp` | sycl backend: 2 kernels per control step (rollouts, then weighting + plan trajectory) |
+| `cpp/rpgd_cpu.cpp` | rpgd-cpp: plans on the thread pool (cpu module only) |
 | `cpp/bindings.cpp` | Python module (nanobind), compiled once per backend |
-| `mppi_cpp_planner.py` | The controller used by `planner_factory.py` |
+| `mppi_cpp_planner.py` | The mppi-cpp controller used by `planner_factory.py` |
+| `rpgd_cpp_planner.py` | The rpgd-cpp controller |
 
-`mppi_core` is plain C++ templated on the scalar type. It can be instantiated with dual numbers to check
-gradients for a later RPGD port. Not ported: the optional Savitzky-Golay plan filter of the JAX planner (off by
-default there).
+`mppi_core` is plain C++ templated on the scalar type: `float` for MPPI, `Var` (ad.hpp) for RPGD gradients.
+Not ported: the optional Savitzky-Golay plan filter of the JAX planner (off by default there).
 
 ## Tests
 
 `MPPICppPlanner.plan(state, waypoints, noise=...)` takes external noise. With the JAX planner's noise, plan,
 trajectories and costs of both backends match `process_observation_jax` to ~1e-5 (float32 summation order).
+
+`RPGDCppPlanner.rpgd.cost_and_grad(state, waypoints, plan, grad)` gives one plan's cost and gradient, to compare
+with `jax.value_and_grad` of the JAX planner's cost; `RPGDCppPlanner.optimize(state, waypoints, plans)` runs the
+gradient steps from the planner's Adam state, to compare with `rpgd_process_observation_jax`.

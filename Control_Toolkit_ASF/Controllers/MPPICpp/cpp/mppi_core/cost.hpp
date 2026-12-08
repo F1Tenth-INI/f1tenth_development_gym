@@ -64,12 +64,14 @@ inline T wall_distance(const T* s, const WallMap& wm) {
 template <typename T>
 inline const float* raceline_errors(const T* s, const float* waypoints, int n_waypoints, T& lateral, T& heading_error) {
     using std::cos; using std::sin;
+    // The search is discrete (no gradient), so it runs on plain floats
+    const float x = value(s[POSE_X]), y = value(s[POSE_Y]);
     int best = 0;
-    T best_d = T(0);
+    float best_d = 0.f;
     for (int i = 0; i < n_waypoints; ++i) {
-        const T dx = s[POSE_X] - waypoints[i * NWP + WP_X];
-        const T dy = s[POSE_Y] - waypoints[i * NWP + WP_Y];
-        const T d = dx * dx + dy * dy;
+        const float dx = x - waypoints[i * NWP + WP_X];
+        const float dy = y - waypoints[i * NWP + WP_Y];
+        const float d = dx * dx + dy * dy;
         if (i == 0 || d < best_d) { best_d = d; best = i; }  // first minimum, like argmin
     }
     const float* wp = waypoints + best * NWP;

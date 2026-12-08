@@ -42,6 +42,9 @@ private:
     bool stop_ = false;
 };
 
+// Thread count for n_threads: n if > 0, else hardware threads minus 2 (minus 1 below 8)
+int resolve_threads(int n_threads);
+
 class MPPICpu {
 public:
     // n_threads <= 0: hardware threads minus 2 (minus 1 below 8), see resolve_threads

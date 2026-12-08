@@ -1,5 +1,5 @@
 // Python modules (nanobind) used by mppi_cpp_planner.py. Compiled once per backend:
-//   mppi_cpu_ext:  MPPICpu (plain C++ threads), the default
+//   mppi_cpu_ext:  MPPICpu (plain C++ threads), the default, and RPGDCpu (rpgd-cpp)
 //   mppi_sycl_ext: MPPISycl (Intel oneAPI DPC++), with -DMPPI_BACKEND_SYCL
 #include <cstring>
 #include <optional>
@@ -19,6 +19,7 @@ using Planner = mppi::MPPISycl;
 using DeviceArg = std::string;  // "gpu", "cpu" or "" (default)
 #else
 #include "mppi_cpu.hpp"
+#include "rpgd_cpu.hpp"
 #define MPPI_MODULE mppi_cpu_ext
 using Planner = mppi::MPPICpu;
 using DeviceArg = int;  // number of threads, <= 0: hardware threads minus 2 (minus 1 below 8)
@@ -117,4 +118,92 @@ NB_MODULE(MPPI_MODULE, m) {
             },
             "cost_weights"_a)
         .def_prop_ro("device_name", &Planner::device_name);
+
+#ifndef MPPI_BACKEND_SYCL
+    nb::class_<mppi::RPGDCpu>(m, "RPGD")
+        .def(
+            "__init__",
+            [](mppi::RPGDCpu* self, int n_threads, int batch_size, int horizon, int intermediate_steps,
+               int gradient_steps, int max_waypoints, float dt, float learning_rate, float grad_clip,
+               Array control_min, Array control_max, bool motor_pid, Array car_params, Array cost_weights,
+               Array wall_distance, Array wall_meta, Array corners) {
+                mppi::RpgdConfig c;
+                c.batch_size = batch_size;
+                c.horizon = horizon;
+                c.intermediate_steps = intermediate_steps;
+                c.gradient_steps = gradient_steps;
+                c.max_waypoints = max_waypoints;
+                c.dt = dt;
+                c.learning_rate = learning_rate;
+                c.grad_clip = grad_clip;
+                check_size("control_min", control_min.size(), 2);
+                check_size("control_max", control_max.size(), 2);
+                for (int k = 0; k < 2; ++k) {
+                    c.control_min[k] = control_min.data()[k];
+                    c.control_max[k] = control_max.data()[k];
+                }
+                c.motor_pid = motor_pid;
+
+                mppi::CarParams p;
+                check_size("car_params", car_params.size(), sizeof(p) / sizeof(float));
+                std::memcpy(&p, car_params.data(), sizeof(p));
+                mppi::CostWeights w;
+                check_size("cost_weights", cost_weights.size(), mppi::N_COST_WEIGHTS);
+                std::memcpy(&w, cost_weights.data(), sizeof(w));
+
+                if (wall_distance.ndim() != 2) throw std::invalid_argument("wall_distance must be 2D");
+                check_size("wall_meta", wall_meta.size(), 5);
+                check_size("corners", corners.size(), 8);
+                float corner_array[4][2];
+                std::memcpy(corner_array, corners.data(), sizeof(corner_array));
+                new (self) mppi::RPGDCpu(n_threads, c, p, w, wall_distance.data(), int(wall_distance.shape(0)),
+                                         int(wall_distance.shape(1)), wall_meta.data(), corner_array);
+            },
+            "n_threads"_a, "batch_size"_a, "horizon"_a, "intermediate_steps"_a, "gradient_steps"_a,
+            "max_waypoints"_a, "dt"_a, "learning_rate"_a, "grad_clip"_a, "control_min"_a, "control_max"_a,
+            "motor_pid"_a, "car_params"_a, "cost_weights"_a, "wall_distance"_a, "wall_meta"_a, "corners"_a)
+        .def(
+            "optimize",
+            [](mppi::RPGDCpu& self, Array state, Array waypoints, OutArray q, OutArray adam_m, OutArray adam_v,
+               int adam_step, OutArray out_costs, OutArray out_trajectories) {
+                const auto& c = self.config();
+                const size_t plans = size_t(c.batch_size) * c.horizon * mppi::NU;
+                check_size("state", state.size(), mppi::NX);
+                if (waypoints.ndim() != 2 || waypoints.shape(1) != mppi::NWP)
+                    throw std::invalid_argument("waypoints must have shape (n, 10)");
+                check_size("q", q.size(), plans);
+                check_size("adam_m", adam_m.size(), plans);
+                check_size("adam_v", adam_v.size(), plans);
+                check_size("out_costs", out_costs.size(), size_t(c.batch_size));
+                check_size("out_trajectories", out_trajectories.size(), size_t(c.batch_size) * c.horizon * mppi::NX);
+                nb::gil_scoped_release release;
+                self.optimize(state.data(), waypoints.data(), int(waypoints.shape(0)), q.data(), adam_m.data(),
+                              adam_v.data(), adam_step, out_costs.data(), out_trajectories.data());
+            },
+            "state"_a, "waypoints"_a, "q"_a, "adam_m"_a, "adam_v"_a, "adam_step"_a, "out_costs"_a,
+            "out_trajectories"_a)
+        .def(
+            "cost_and_grad",
+            [](mppi::RPGDCpu& self, Array state, Array waypoints, Array q, OutArray grad) {
+                const auto& c = self.config();
+                check_size("state", state.size(), mppi::NX);
+                if (waypoints.ndim() != 2 || waypoints.shape(1) != mppi::NWP)
+                    throw std::invalid_argument("waypoints must have shape (n, 10)");
+                check_size("q", q.size(), size_t(c.horizon) * mppi::NU);
+                check_size("grad", grad.size(), size_t(c.horizon) * mppi::NU);
+                return self.cost_and_grad(state.data(), waypoints.data(), int(waypoints.shape(0)), q.data(),
+                                          grad.data());
+            },
+            "state"_a, "waypoints"_a, "q"_a, "grad"_a)
+        .def(
+            "set_cost_weights",
+            [](mppi::RPGDCpu& self, Array cost_weights) {
+                mppi::CostWeights w;
+                check_size("cost_weights", cost_weights.size(), mppi::N_COST_WEIGHTS);
+                std::memcpy(&w, cost_weights.data(), sizeof(w));
+                self.set_weights(w);
+            },
+            "cost_weights"_a)
+        .def_prop_ro("device_name", &mppi::RPGDCpu::device_name);
+#endif
 }

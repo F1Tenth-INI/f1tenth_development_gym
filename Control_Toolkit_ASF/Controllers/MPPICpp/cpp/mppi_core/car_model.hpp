@@ -81,9 +81,9 @@ inline void car_step(T* s, const T* u, const CarParams& p, float dt, int substep
         v_x_dot = clip(v_x_dot, p.a_min, pos_limit);
         v_x_dot = clip(v_x_dot, -max_a_friction, max_a_friction);
 
-        // Rolling resistance
+        // Rolling resistance (no gradient, stop_gradient in the JAX model)
         const T smooth_sign = v_x / sqrt(v_x * v_x + p.v_dead * p.v_dead);
-        v_x_dot = clip(v_x_dot - p.c_rr * p.g * smooth_sign, -max_a_friction, max_a_friction);
+        v_x_dot = clip(v_x_dot + detach(-p.c_rr * p.g * smooth_sign), -max_a_friction, max_a_friction);
 
         // Pacejka lateral forces
         const T v_x_safe = fabs(v_x) > T(1.0e-3f) ? fabs(v_x) : T(1.0e-3f);
@@ -102,8 +102,8 @@ inline void car_step(T* s, const T* u, const CarParams& p, float dt, int substep
         F_yf = F_yf * lat_scale;
         F_yr = F_yr * lat_scale;
 
-        // Cornering resistance (a constant for gradients, like stop_gradient in the JAX model)
-        const T cornering = -p.curve_resistance_factor * sqrt(F_yf * F_yf + F_yr * F_yr) / p.m * smooth_sign;
+        // Cornering resistance (no gradient, stop_gradient in the JAX model)
+        const T cornering = detach(-p.curve_resistance_factor * sqrt(F_yf * F_yf + F_yr * F_yr) / p.m * smooth_sign);
         const T v_x_dot_p = clip(v_x_dot + cornering, -max_a_friction, max_a_friction);
 
         const T cos_delta = cos(delta), sin_delta = sin(delta);
