@@ -4,7 +4,6 @@
 #include <cstring>
 #include <stdexcept>
 
-#include "mppi_core/rng.hpp"
 
 namespace mppi {
 
@@ -27,6 +26,7 @@ MPPISycl::MPPISycl(const std::string& device, const PlannerConfig& config, const
     const int B = config_.batch_size, H = config_.horizon;
     if (B < 1 || H < 2 || config_.intermediate_steps < 1) throw std::invalid_argument("MPPISycl: bad config");
     if (config_.delay_steps < 0 || config_.delay_steps >= H) throw std::invalid_argument("MPPISycl: delay_steps");
+    if (H > 128) throw std::invalid_argument("MPPISycl: horizon > 128");
     config_.n_render = std::min(std::max(config_.n_render, 0), B);
 
     const size_t n_wall = size_t(wall_height) * wall_width;
@@ -92,68 +92,29 @@ void MPPISycl::plan(const float* state, const float* waypoints, int n_waypoints,
         queue_.memcpy(noise_, noise, size_t(B) * H * NU * sizeof(float));
     }
 
-    // Kernel arguments (captured by value)
-    const CarParams p = car_params_;
-    const CostWeights w = weights_;
-    const WallMap wm = wall_map_;
-    const int substeps = config_.intermediate_steps, n_render = config_.n_render;
-    const bool motor_pid = config_.motor_pid;
-    const float dt = config_.dt;
-    const float std0 = config_.noise_std[0], std1 = config_.noise_std[1];
-    const float lo0 = config_.control_min[0], lo1 = config_.control_min[1];
-    const float hi0 = config_.control_max[0], hi1 = config_.control_max[1];
-    const uint64_t key = config_.seed * 0x9E3779B97F4A7C15ull + step_counter_++;
-    const float* in = inputs_;
-    const float* ext_noise = noise ? noise_ : nullptr;
-    const float* last_plan = last_plan_;
+    StepArgs a;
+    a.config = config_;
+    a.car = car_params_;
+    a.weights = weights_;
+    a.wall_map = wall_map_;
+    a.state = inputs_;
+    a.sent_controls = inputs_ + NX;
+    a.waypoints = inputs_ + NX + D * NU;
+    a.n_waypoints = n_waypoints;
+    a.last_plan = last_plan_;
+    a.noise = noise ? noise_ : nullptr;
+    a.key = step_key(config_.seed, step_counter_++);
     float* q_batch = q_batch_;
     float* out = outputs_;
+    float* new_plan = last_plan_;
+    const int n_render = config_.n_render;
     const size_t off_costs = off_costs_, off_rollouts = off_rollouts_, off_plan = off_plan_, off_traj = off_traj_;
 
     // 1. Rollouts: one work-item per sample
     queue_.parallel_for(sycl::range<1>(B), [=](sycl::id<1> idx) {
         const int b = int(idx[0]);
-        const float* wps = in + NX + D * NU;
-        float s[NX];
-        for (int i = 0; i < NX; ++i) s[i] = in[i];
-        float u[NU], u_prev[NU] = {0.f, 0.f};
-        float total = 0.f;
-        float* q = q_batch + size_t(b) * H * NU;
-        for (int t = 0; t < H; ++t) {
-            if (t < D) {
-                // Already in the delay buffer
-                u[0] = in[NX + t * NU];
-                u[1] = in[NX + t * NU + 1];
-            } else {
-                // Warm start: the last plan shifted by one step, its last control repeated
-                const int src = t + 1 < H ? t + 1 : H - 1;
-                float n0 = 0.f, n1 = 0.f;
-                if (b > 0) {  // sample 0 re-evaluates the shifted last plan
-                    if (ext_noise) {
-                        n0 = ext_noise[(size_t(b) * H + t) * NU];
-                        n1 = ext_noise[(size_t(b) * H + t) * NU + 1];
-                    } else {
-                        normal2(uint32_t(b), uint32_t(t), key, n0, n1);
-                        n0 *= std0;
-                        n1 *= std1;
-                    }
-                }
-                u[0] = clip(last_plan[src * NU] + n0, lo0, hi0);
-                u[1] = clip(last_plan[src * NU + 1] + n1, lo1, hi1);
-            }
-            q[t * NU] = u[0];
-            q[t * NU + 1] = u[1];
-
-            car_step(s, u, p, dt, substeps, motor_pid);
-            total += stage_cost(s, u, wps, n_waypoints, w, wm);
-            if (t > 0) total += smoothness_cost(u, u_prev, w);
-            if (t == H - 1) total += terminal_cost(s, wps, n_waypoints, w);
-            u_prev[0] = u[0];
-            u_prev[1] = u[1];
-            if (b < n_render)
-                for (int i = 0; i < NX; ++i) out[off_rollouts + (size_t(b) * H + t) * NX + i] = s[i];
-        }
-        out[off_costs + b] = total;
+        float* rollout = b < n_render ? out + off_rollouts + size_t(b) * H * NX : nullptr;
+        out[off_costs + b] = rollout_sample(b, a, q_batch + size_t(b) * H * NU, rollout);
     });
 
     // 2. Weighting and the plan's trajectory: one work-group
@@ -162,7 +123,6 @@ void MPPISycl::plan(const float* state, const float* waypoints, int n_waypoints,
     queue_.submit([&](sycl::handler& h) {
         sycl::local_accessor<float, 1> weights_local(sycl::range<1>(B), h);
         sycl::local_accessor<float, 1> plan_local(sycl::range<1>(size_t(H) * NU), h);
-        float* new_plan = last_plan_;
         h.parallel_for(sycl::nd_range<1>(wg, wg), [=](sycl::nd_item<1> it) {
             const auto g = it.get_group();
             const int lid = int(it.get_local_id(0)), n = int(it.get_local_range(0));
@@ -174,7 +134,7 @@ void MPPISycl::plan(const float* state, const float* waypoints, int n_waypoints,
 
             float sum = 0.f;
             for (int b = lid; b < B; b += n) {
-                const float e = sycl::exp(-(costs[b] - min_cost) / w.temperature);
+                const float e = sycl::exp(-(costs[b] - min_cost) / a.weights.temperature);
                 weights_local[b] = e;
                 sum += e;
             }
@@ -193,13 +153,9 @@ void MPPISycl::plan(const float* state, const float* waypoints, int n_waypoints,
             sycl::group_barrier(g);
 
             if (lid == 0) {
-                float s[NX];
-                for (int i = 0; i < NX; ++i) s[i] = in[i];
-                for (int t = 0; t < H; ++t) {
-                    float u[NU] = {plan_local[t * NU], plan_local[t * NU + 1]};
-                    car_step(s, u, p, dt, substeps, motor_pid);
-                    for (int i = 0; i < NX; ++i) out[off_traj + size_t(t) * NX + i] = s[i];
-                }
+                float plan_private[2 * 128];
+                for (int j = 0; j < H * NU; ++j) plan_private[j] = plan_local[j];
+                plan_trajectory(a, plan_private, out + off_traj);
             }
         });
     });

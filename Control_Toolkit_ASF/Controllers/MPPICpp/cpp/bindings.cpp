@@ -1,4 +1,6 @@
-// Python module mppi_sycl_ext (nanobind). Used by mppi_sycl_planner.py.
+// Python modules (nanobind) used by mppi_cpp_planner.py. Compiled once per backend:
+//   mppi_cpu_ext:  MPPICpu (plain C++ threads), the default
+//   mppi_sycl_ext: MPPISycl (Intel oneAPI DPC++), with -DMPPI_BACKEND_SYCL
 #include <cstring>
 #include <optional>
 #include <stdexcept>
@@ -10,7 +12,17 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 
+#ifdef MPPI_BACKEND_SYCL
 #include "mppi_sycl.hpp"
+#define MPPI_MODULE mppi_sycl_ext
+using Planner = mppi::MPPISycl;
+using DeviceArg = std::string;  // "gpu", "cpu" or "" (default)
+#else
+#include "mppi_cpu.hpp"
+#define MPPI_MODULE mppi_cpu_ext
+using Planner = mppi::MPPICpu;
+using DeviceArg = int;  // number of threads, <= 0: all
+#endif
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -24,15 +36,15 @@ static void check_size(const char* name, size_t got, size_t expected) {
                                     + std::to_string(got));
 }
 
-NB_MODULE(mppi_sycl_ext, m) {
-    m.doc() = "MPPI planner on SYCL devices (Intel GPUs, CPU)";
+NB_MODULE(MPPI_MODULE, m) {
+    m.doc() = "MPPI Lite planner in C++";
     m.attr("N_CAR_PARAMS") = int(sizeof(mppi::CarParams) / sizeof(float));
     m.attr("N_COST_WEIGHTS") = mppi::N_COST_WEIGHTS;
 
-    nb::class_<mppi::MPPISycl>(m, "MPPISycl")
+    nb::class_<Planner>(m, "Planner")
         .def(
             "__init__",
-            [](mppi::MPPISycl* self, const std::string& device, int batch_size, int horizon, int intermediate_steps,
+            [](Planner* self, DeviceArg device, int batch_size, int horizon, int intermediate_steps,
                int delay_steps, int max_waypoints, int n_render, float dt, Array noise_std, Array control_min,
                Array control_max, bool motor_pid, uint64_t seed, Array car_params, Array cost_weights,
                Array wall_distance, Array wall_meta, Array corners) {
@@ -67,7 +79,7 @@ NB_MODULE(mppi_sycl_ext, m) {
                 check_size("corners", corners.size(), 8);
                 float corner_array[4][2];
                 std::memcpy(corner_array, corners.data(), sizeof(corner_array));
-                new (self) mppi::MPPISycl(device, c, p, w, wall_distance.data(), int(wall_distance.shape(0)),
+                new (self) Planner(device, c, p, w, wall_distance.data(), int(wall_distance.shape(0)),
                                           int(wall_distance.shape(1)), wall_meta.data(), corner_array);
             },
             "device"_a, "batch_size"_a, "horizon"_a, "intermediate_steps"_a, "delay_steps"_a, "max_waypoints"_a,
@@ -75,7 +87,7 @@ NB_MODULE(mppi_sycl_ext, m) {
             "car_params"_a, "cost_weights"_a, "wall_distance"_a, "wall_meta"_a, "corners"_a)
         .def(
             "plan",
-            [](mppi::MPPISycl& self, Array state, Array waypoints, Array sent_controls, std::optional<Array> noise,
+            [](Planner& self, Array state, Array waypoints, Array sent_controls, std::optional<Array> noise,
                OutArray out_plan, OutArray out_trajectory, OutArray out_costs, OutArray out_rollouts) {
                 const auto& c = self.config();
                 check_size("state", state.size(), mppi::NX);
@@ -94,15 +106,15 @@ NB_MODULE(mppi_sycl_ext, m) {
             },
             "state"_a, "waypoints"_a, "sent_controls"_a, "noise"_a.none(), "out_plan"_a, "out_trajectory"_a,
             "out_costs"_a, "out_rollouts"_a)
-        .def("reset", &mppi::MPPISycl::reset)
+        .def("reset", &Planner::reset)
         .def(
             "set_cost_weights",
-            [](mppi::MPPISycl& self, Array cost_weights) {
+            [](Planner& self, Array cost_weights) {
                 mppi::CostWeights w;
                 check_size("cost_weights", cost_weights.size(), mppi::N_COST_WEIGHTS);
                 std::memcpy(&w, cost_weights.data(), sizeof(w));
                 self.set_weights(w);
             },
             "cost_weights"_a)
-        .def_prop_ro("device_name", &mppi::MPPISycl::device_name);
+        .def_prop_ro("device_name", &Planner::device_name);
 }

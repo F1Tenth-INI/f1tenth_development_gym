@@ -1,36 +1,18 @@
-// MPPI planner on a SYCL device (Intel GPUs incl. integrated Arc, or the CPU through OpenCL).
+// MPPI on a SYCL device (Intel GPUs incl. integrated Arc, or the CPU through OpenCL). Needs Intel oneAPI DPC++.
 //
 // One control step is two kernels:
-//   1. rollouts: one work-item per sample. It draws its noise, simulates the car over the horizon and sums its
-//      cost, all in registers. No kernel per horizon step, unlike the PyTorch version.
-//   2. weighting: one work-group computes the softmax weights, the weighted plan and its trajectory.
+//   1. rollouts: one work-item per sample (mppi::rollout_sample), all in registers
+//   2. weighting: one work-group computes the softmax weights, the weighted plan and its trajectory
 // Inputs (state, waypoints, delayed controls) go to the device in one copy, results come back in one copy.
 #pragma once
 
-#include <cstdint>
 #include <string>
-#include <vector>
 
 #include <sycl/sycl.hpp>
 
-#include "mppi_core/cost.hpp"
+#include "mppi_core/mppi.hpp"
 
 namespace mppi {
-
-struct PlannerConfig {
-    int batch_size = 512;
-    int horizon = 35;
-    int intermediate_steps = 2;
-    int delay_steps = 0;
-    int max_waypoints = 64;
-    int n_render = 20;          // rollouts copied back for rendering
-    float dt = 0.04f;
-    float noise_std[NU] = {0.1f, 0.6f};
-    float control_min[NU] = {-1.f, -1.f};
-    float control_max[NU] = {1.f, 1.f};
-    bool motor_pid = false;
-    uint64_t seed = 0;
-};
 
 class MPPISycl {
 public:
@@ -42,9 +24,7 @@ public:
     MPPISycl(const MPPISycl&) = delete;
     MPPISycl& operator=(const MPPISycl&) = delete;
 
-    // One MPPI step. sent_controls: (delay_steps, 2), noise: optional (batch_size, horizon, 2) instead of the
-    // internal RNG (for tests). Outputs: plan (horizon, 2), plan trajectory (horizon, 10), total cost per
-    // sample (batch_size), the first n_render rollouts (n_render, horizon, 10).
+    // One MPPI step, see MPPICpu::plan
     void plan(const float* state, const float* waypoints, int n_waypoints, const float* sent_controls,
               const float* noise, float* out_plan, float* out_trajectory, float* out_costs, float* out_rollouts);
 

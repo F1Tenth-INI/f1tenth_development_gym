@@ -1,0 +1,67 @@
+// MPPI on the CPU with plain C++ threads (no SYCL, no OpenMP): builds with any C++17 compiler, incl. Apple clang.
+// The samples are split over a persistent thread pool, each sample runs mppi::rollout_sample.
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "mppi_core/mppi.hpp"
+
+namespace mppi {
+
+// Runs fn(i) for i in [0, n) on the pool threads and the calling thread. Threads stay alive between calls.
+class ThreadPool {
+public:
+    explicit ThreadPool(int n_threads);
+    ~ThreadPool();
+    void parallel_for(int n, const std::function<void(int)>& fn);
+    int size() const { return int(workers_.size()) + 1; }
+
+private:
+    void work();
+    std::vector<std::thread> workers_;
+    std::mutex mutex_;
+    std::condition_variable start_cv_, done_cv_;
+    const std::function<void(int)>* fn_ = nullptr;
+    int n_ = 0;
+    std::atomic<int> next_{0};
+    int busy_ = 0;
+    unsigned generation_ = 0;
+    bool stop_ = false;
+};
+
+class MPPICpu {
+public:
+    // n_threads <= 0: all hardware threads
+    MPPICpu(int n_threads, const PlannerConfig& config, const CarParams& car_params, const CostWeights& weights,
+            const float* wall_distance, int wall_height, int wall_width, const float wall_meta[5],
+            const float corners[4][2]);
+
+    // One MPPI step. sent_controls: (delay_steps, 2), noise: optional (batch_size, horizon, 2) instead of the
+    // internal RNG (for tests). Outputs: plan (horizon, 2), plan trajectory (horizon, 10), total cost per
+    // sample (batch_size), the first n_render rollouts (n_render, horizon, 10).
+    void plan(const float* state, const float* waypoints, int n_waypoints, const float* sent_controls,
+              const float* noise, float* out_plan, float* out_trajectory, float* out_costs, float* out_rollouts);
+
+    void reset();  // forget the warm start
+    void set_weights(const CostWeights& weights) { weights_ = weights; }
+    std::string device_name() const;
+    const PlannerConfig& config() const { return config_; }
+
+private:
+    PlannerConfig config_;
+    CarParams car_params_;
+    CostWeights weights_;
+    std::vector<float> wall_distance_;
+    WallMap wall_map_{};
+    std::vector<float> last_plan_, q_batch_, costs_, weights_buf_;
+    uint64_t step_counter_ = 0;
+    ThreadPool pool_;
+};
+
+}  // namespace mppi

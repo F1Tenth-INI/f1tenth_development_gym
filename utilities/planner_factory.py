@@ -18,10 +18,10 @@ def initialize_planner(controller: str):
         from Control_Toolkit_ASF.Controllers.MPPILite.rpgd_jax_planner import RPGDPlanner
 
         planner = RPGDPlanner()
-    elif controller == "mppi-sycl":
-        from Control_Toolkit_ASF.Controllers.MPPISycl.mppi_sycl_planner import MPPISyclPlanner
+    elif controller == "mppi-cpp":
+        from Control_Toolkit_ASF.Controllers.MPPICpp.mppi_cpp_planner import MPPICppPlanner
 
-        planner = MPPISyclPlanner()
+        planner = MPPICppPlanner()
     elif controller == "mpc-acados":
         from Control_Toolkit_ASF.Controllers.MPCAcados.mpc_acados_planner import SafeMPCPlanner
 

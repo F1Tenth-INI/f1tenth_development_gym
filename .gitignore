@@ -100,7 +100,7 @@ AnalyseData/mINITank/
 Control_Toolkit_ASF/Controllers/MPCAcados/c_generated_code/
 
 
-# mppi-sycl C++ build
-Control_Toolkit_ASF/Controllers/MPPISycl/cpp/build/
-Control_Toolkit_ASF/Controllers/MPPISycl/mppi_sycl_ext*.so
-Control_Toolkit_ASF/Controllers/MPPISycl/mppi_sycl_ext*.pyd
+# mppi-cpp C++ build
+Control_Toolkit_ASF/Controllers/MPPICpp/cpp/build*/
+Control_Toolkit_ASF/Controllers/MPPICpp/mppi_*_ext*.so
+Control_Toolkit_ASF/Controllers/MPPICpp/mppi_*_ext*.pyd

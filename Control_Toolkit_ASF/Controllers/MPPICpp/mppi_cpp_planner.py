@@ -1,13 +1,16 @@
-"""MPPI Lite in C++/SYCL: runs on Intel GPUs (integrated Arc, e.g. Core Ultra) or the CPU.
+"""MPPI Lite in C++: plain C++ threads on any CPU (macOS, Linux, the car) or SYCL on Intel GPUs.
 
-Same sampling, car model (ODE:pacejka), costs and weighting as mppi_lite_jax_planner.py. The whole rollout of a
-sample runs in one GPU work-item, so one control step is two kernel launches (see cpp/mppi_sycl.hpp).
+Same sampling, car model (ODE:pacejka), costs and weighting as mppi_lite_jax_planner.py. Each sample's rollout and
+cost run in one CPU thread task or one GPU work-item (see cpp/mppi_core/mppi.hpp).
 
-Build the C++ module first (needs Intel oneAPI DPC++ and nanobind), see build.sh:
-    source /opt/intel/oneapi/setvars.sh && pip install nanobind && ./build.sh
+Build the C++ module first, see build.sh:
+    pip install nanobind && Control_Toolkit_ASF/Controllers/MPPICpp/build.sh          # CPU backend
+    source /opt/intel/oneapi/setvars.sh && .../build.sh sycl                           # Intel GPU backend
 
-Settings (utilities/Settings.py, also as --MPPI_SYCL_DEVICE on the command line):
-  MPPI_SYCL_DEVICE: 'gpu', 'cpu' or None (SYCL's default device, which prefers a GPU).
+Settings (utilities/Settings.py, also on the command line, e.g. --MPPI_CPP_BACKEND sycl):
+  MPPI_CPP_BACKEND: 'cpu', 'sycl' or None (sycl if it is built and loads, else cpu)
+  MPPI_CPP_THREADS: cpu backend, number of threads. None: all hardware threads
+  MPPI_CPP_DEVICE:  sycl backend, 'gpu', 'cpu' or None (SYCL's default device, which prefers a GPU)
 """
 import os
 
@@ -23,11 +26,23 @@ from utilities.render_utilities import RenderUtils
 from utilities.Settings import Settings
 from utilities.waypoint_utils import WaypointUtils
 
-try:
-    from Control_Toolkit_ASF.Controllers.MPPISycl import mppi_sycl_ext
-except ImportError as e:  # not built, or the oneAPI runtime is not on the library path
-    mppi_sycl_ext = None
-    _IMPORT_ERROR = e
+
+def load_backend(backend):
+    """The compiled module of a backend ('cpu' or 'sycl'), None: sycl if available, else cpu."""
+    import importlib
+    errors = {}
+    for name in ([backend] if backend else ['sycl', 'cpu']):
+        if name not in ('cpu', 'sycl'):
+            raise ValueError(f"MPPI_CPP_BACKEND must be 'cpu', 'sycl' or None, got {name!r}")
+        try:
+            return name, importlib.import_module(f'Control_Toolkit_ASF.Controllers.MPPICpp.mppi_{name}_ext')
+        except ImportError as e:  # not built, or (sycl) the oneAPI runtime is not on the library path
+            errors[name] = e
+    details = '; '.join(f'{k}: {v}' for k, v in errors.items())
+    raise ImportError(
+        f'mppi-cpp: no C++ backend available ({details}). Build it with Control_Toolkit_ASF/Controllers/MPPICpp/build.sh '
+        f'(CPU) or build.sh sycl (Intel GPU, source oneAPI\'s setvars.sh first, also before running).')
+
 
 # Same weights as the JAX planner (see mppi_lite_jax_planner.DEFAULT_COST_WEIGHTS for comments)
 DEFAULT_COST_WEIGHTS = {
@@ -78,13 +93,10 @@ def load_wall_map(car_length, car_width):
     return np.ascontiguousarray(distance, dtype=np.float32), meta, corners
 
 
-class MPPISyclPlanner(template_planner):
+class MPPICppPlanner(template_planner):
 
-    def __init__(self, device=None):
-        if mppi_sycl_ext is None:
-            raise ImportError(
-                f'mppi-sycl: the C++ module is not available ({_IMPORT_ERROR}). Build it with '
-                f'Control_Toolkit_ASF/Controllers/MPPISycl/build.sh and source oneAPI\'s setvars.sh before running.')
+    def __init__(self, backend=None, device=None, n_threads=None):
+        self.backend, module = load_backend(backend if backend is not None else getattr(Settings, 'MPPI_CPP_BACKEND', None))
         super().__init__()
 
         self.simulation_index = 0
@@ -120,10 +132,13 @@ class MPPISyclPlanner(template_planner):
         brake_limit = max(vp.a_min, -mu * vp.g) / vp.brake_multiplier
         wall_distance, wall_meta, corners = load_wall_map(vp.length, vp.width)
 
-        if device is None:
-            device = getattr(Settings, 'MPPI_SYCL_DEVICE', None)
-        self.mppi = mppi_sycl_ext.MPPISycl(
-            device=device or '', batch_size=self.batch_size, horizon=self.horizon,
+        if self.backend == 'sycl':
+            device_arg = device if device is not None else (getattr(Settings, 'MPPI_CPP_DEVICE', None) or '')
+        else:
+            n = n_threads if n_threads is not None else getattr(Settings, 'MPPI_CPP_THREADS', None)
+            device_arg = int(n) if n else 0
+        self.mppi = module.Planner(
+            device=device_arg, batch_size=self.batch_size, horizon=self.horizon,
             intermediate_steps=self.intermediate_steps, delay_steps=self.delay_steps,
             max_waypoints=max(int(Settings.LOOK_AHEAD_STEPS), 1), n_render=self.n_render, dt=float(self.dt),
             noise_std=np.array(self.noise_std, dtype=np.float32),
@@ -132,7 +147,7 @@ class MPPISyclPlanner(template_planner):
             motor_pid=bool(Settings.MOTOR_PID_IN_CAR_MODEL), seed=0,
             car_params=car_params, cost_weights=self._weights_array(),
             wall_distance=wall_distance, wall_meta=wall_meta, corners=corners)
-        print(f'Loading SYCL MPPI Lite Planner on {self.mppi.device_name}')
+        print(f'Loading C++ MPPI Lite Planner ({self.backend} backend) on {self.mppi.device_name}')
 
         self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)
         self._plan = np.zeros((self.horizon, 2), dtype=np.float32)
