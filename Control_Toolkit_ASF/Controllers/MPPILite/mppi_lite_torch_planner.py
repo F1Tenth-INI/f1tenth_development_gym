@@ -15,6 +15,7 @@ Settings (utilities/Settings.py, also as --MPPI_TORCH_... on the command line):
 Intel GPU install: pip install torch --index-url https://download.pytorch.org/whl/xpu
 """
 import os
+import sys
 from functools import partial
 
 import numpy as np
@@ -405,6 +406,12 @@ class MPPILiteTorchPlanner(template_planner):
         # horizon in one chunk runs fastest but takes minutes to compile
         self.compile_steps = max(1, int(getattr(Settings, 'MPPI_TORCH_COMPILE_STEPS', 7)))
         self._rollout_fn, self._cost_fn = car_rollout_torch, cost_batch_sequence_torch
+        if use_compile and self.device.type == 'cpu' and sys.platform == 'darwin':
+            # The macOS pip wheel bundles its own libiomp5; inductor links its OpenMP kernels against another OpenMP
+            # runtime (Homebrew / conda libomp) and the two deadlock in the first parallel region. Single-threaded
+            # kernels need no OpenMP.
+            import torch._inductor.config as inductor_config
+            inductor_config.cpp.threads = 1
         if use_compile:
             try:
                 chunk_fn = torch.compile(car_rollout_chunk_torch, dynamic=False)
