@@ -16,7 +16,7 @@ public:
     // n_threads <= 0: as MPPICpu
     RPGDCpu(int n_threads, const RpgdConfig& config, const CarParams& car_params, const CostWeights& weights,
             const float* wall_distance, int wall_height, int wall_width, const float wall_meta[5],
-            const float corners[4][2]);
+            const float corners[4][2], bool high_priority = true);
 
     // Gradient steps on all plans. q, adam_m, adam_v: (batch_size, horizon, 2), updated in place. adam_step:
     // steps done before. Outputs: cost of each final plan (batch_size), its states (batch_size, horizon, 10).

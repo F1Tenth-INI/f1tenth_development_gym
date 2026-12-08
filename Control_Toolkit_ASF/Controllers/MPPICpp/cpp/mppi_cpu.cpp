@@ -5,10 +5,44 @@
 #include <cstring>
 #include <stdexcept>
 
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <mach/thread_policy.h>
+#include <pthread.h>
+#include <pthread/qos.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 namespace mppi {
 
-ThreadPool::ThreadPool(int n_threads) {
-    for (int i = 1; i < n_threads; ++i) workers_.emplace_back([this] { work(); });
+void raise_thread_priority(bool worker) {
+#if defined(__APPLE__)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    if (worker) {
+        mach_timebase_info_data_t tb;
+        mach_timebase_info(&tb);
+        const double ticks_per_ms = 1e6 * tb.denom / tb.numer;
+        // No period; up to 10 ms of computation within 20 ms before the kernel may preempt or demote the thread
+        thread_time_constraint_policy_data_t policy = {0, uint32_t(10 * ticks_per_ms), uint32_t(20 * ticks_per_ms), 1};
+        thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                          reinterpret_cast<thread_policy_t>(&policy), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+    }
+#elif defined(__linux__)
+    (void)worker;
+    setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), -10);  // fails without privileges: then nothing changes
+#endif
+}
+
+ThreadPool::ThreadPool(int n_threads, bool high_priority) : high_priority_(high_priority) {
+    for (int i = 1; i < n_threads; ++i)
+        workers_.emplace_back([this] {
+            if (high_priority_) raise_thread_priority(true);
+            work();
+        });
 }
 
 ThreadPool::~ThreadPool() {
@@ -55,6 +89,13 @@ void ThreadPool::work() {
 }
 
 void ThreadPool::parallel_for(int n, const std::function<void(int)>& fn) {
+    if (high_priority_) {
+        thread_local bool raised = false;  // the calling thread (Python's), once
+        if (!raised) {
+            raise_thread_priority(false);
+            raised = true;
+        }
+    }
     if (workers_.empty() || n <= 1) {
         for (int i = 0; i < n; ++i) fn(i);
         return;
@@ -86,8 +127,8 @@ int resolve_threads(int n) {
 
 MPPICpu::MPPICpu(int n_threads, const PlannerConfig& config, const CarParams& car_params, const CostWeights& weights,
                  const float* wall_distance, int wall_height, int wall_width, const float wall_meta[5],
-                 const float corners[4][2])
-    : config_(config), car_params_(car_params), weights_(weights), pool_(resolve_threads(n_threads)) {
+                 const float corners[4][2], bool high_priority)
+    : config_(config), car_params_(car_params), weights_(weights), pool_(resolve_threads(n_threads), high_priority) {
     const int B = config_.batch_size, H = config_.horizon;
     if (B < 1 || H < 2 || config_.intermediate_steps < 1) throw std::invalid_argument("MPPICpu: bad config");
     if (config_.delay_steps < 0 || config_.delay_steps >= H) throw std::invalid_argument("MPPICpu: delay_steps");

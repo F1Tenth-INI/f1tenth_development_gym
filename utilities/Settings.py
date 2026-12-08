@@ -22,6 +22,7 @@ class Settings():
     MPPI_CPP_BACKEND = None  # 'cpu' (C++ threads), 'sycl' (Intel GPU) or None: sycl if built and loadable, else cpu
     MPPI_CPP_THREADS = None  # cpu backend and rpgd-cpp: number of threads, None = hardware threads minus 2 (minus 1 below 8)
     MPPI_CPP_DEVICE = None  # sycl backend: 'gpu', 'cpu' or None (SYCL default device, prefers a GPU)
+    MPPI_CPP_HIGH_PRIORITY = True  # cpu backend and rpgd-cpp: raise the planner threads' priority (macOS: QoS user-interactive; Linux: nice -10, needs root/CAP_SYS_NICE)
     MOTOR_PID_IN_CAR_MODEL = False  # If True: control[1] is desired speed and PI is used. If False: control[1] is direct acceleration.
 
     TIMESTEP_CONTROL = 0.04    # Multiple of 0.01; how often to recalculate control input

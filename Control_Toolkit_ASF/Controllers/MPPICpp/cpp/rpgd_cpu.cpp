@@ -7,10 +7,10 @@ namespace mppi {
 
 RPGDCpu::RPGDCpu(int n_threads, const RpgdConfig& config, const CarParams& car_params, const CostWeights& weights,
                  const float* wall_distance, int wall_height, int wall_width, const float wall_meta[5],
-                 const float corners[4][2])
+                 const float corners[4][2], bool high_priority)
     // Plans are the unit of work: more threads than plans would only wait
     : config_(config), car_params_(car_params), weights_(weights),
-      pool_(std::min(resolve_threads(n_threads), std::max(config.batch_size, 1))) {
+      pool_(std::min(resolve_threads(n_threads), std::max(config.batch_size, 1)), high_priority) {
     const int B = config_.batch_size, H = config_.horizon;
     if (B < 1 || H < 2 || config_.intermediate_steps < 1 || config_.gradient_steps < 0)
         throw std::invalid_argument("RPGDCpu: bad config");

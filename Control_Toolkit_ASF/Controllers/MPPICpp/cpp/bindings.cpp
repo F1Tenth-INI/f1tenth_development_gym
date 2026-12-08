@@ -48,7 +48,7 @@ NB_MODULE(MPPI_MODULE, m) {
             [](Planner* self, DeviceArg device, int batch_size, int horizon, int intermediate_steps,
                int delay_steps, int max_waypoints, int n_render, float dt, Array noise_std, Array control_min,
                Array control_max, bool motor_pid, uint64_t seed, Array car_params, Array cost_weights,
-               Array wall_distance, Array wall_meta, Array corners) {
+               Array wall_distance, Array wall_meta, Array corners, bool high_priority) {
                 mppi::PlannerConfig c;
                 c.batch_size = batch_size;
                 c.horizon = horizon;
@@ -80,12 +80,19 @@ NB_MODULE(MPPI_MODULE, m) {
                 check_size("corners", corners.size(), 8);
                 float corner_array[4][2];
                 std::memcpy(corner_array, corners.data(), sizeof(corner_array));
+#ifdef MPPI_BACKEND_SYCL
+                (void)high_priority;  // the GPU does the work
                 new (self) Planner(device, c, p, w, wall_distance.data(), int(wall_distance.shape(0)),
-                                          int(wall_distance.shape(1)), wall_meta.data(), corner_array);
+                                   int(wall_distance.shape(1)), wall_meta.data(), corner_array);
+#else
+                new (self) Planner(device, c, p, w, wall_distance.data(), int(wall_distance.shape(0)),
+                                   int(wall_distance.shape(1)), wall_meta.data(), corner_array, high_priority);
+#endif
             },
             "device"_a, "batch_size"_a, "horizon"_a, "intermediate_steps"_a, "delay_steps"_a, "max_waypoints"_a,
             "n_render"_a, "dt"_a, "noise_std"_a, "control_min"_a, "control_max"_a, "motor_pid"_a, "seed"_a,
-            "car_params"_a, "cost_weights"_a, "wall_distance"_a, "wall_meta"_a, "corners"_a)
+            "car_params"_a, "cost_weights"_a, "wall_distance"_a, "wall_meta"_a, "corners"_a,
+            "high_priority"_a = true)
         .def(
             "plan",
             [](Planner& self, Array state, Array waypoints, Array sent_controls, std::optional<Array> noise,
@@ -126,7 +133,7 @@ NB_MODULE(MPPI_MODULE, m) {
             [](mppi::RPGDCpu* self, int n_threads, int batch_size, int horizon, int intermediate_steps,
                int gradient_steps, int max_waypoints, float dt, float learning_rate, float grad_clip,
                Array control_min, Array control_max, bool motor_pid, Array car_params, Array cost_weights,
-               Array wall_distance, Array wall_meta, Array corners) {
+               Array wall_distance, Array wall_meta, Array corners, bool high_priority) {
                 mppi::RpgdConfig c;
                 c.batch_size = batch_size;
                 c.horizon = horizon;
@@ -157,11 +164,12 @@ NB_MODULE(MPPI_MODULE, m) {
                 float corner_array[4][2];
                 std::memcpy(corner_array, corners.data(), sizeof(corner_array));
                 new (self) mppi::RPGDCpu(n_threads, c, p, w, wall_distance.data(), int(wall_distance.shape(0)),
-                                         int(wall_distance.shape(1)), wall_meta.data(), corner_array);
+                                         int(wall_distance.shape(1)), wall_meta.data(), corner_array, high_priority);
             },
             "n_threads"_a, "batch_size"_a, "horizon"_a, "intermediate_steps"_a, "gradient_steps"_a,
             "max_waypoints"_a, "dt"_a, "learning_rate"_a, "grad_clip"_a, "control_min"_a, "control_max"_a,
-            "motor_pid"_a, "car_params"_a, "cost_weights"_a, "wall_distance"_a, "wall_meta"_a, "corners"_a)
+            "motor_pid"_a, "car_params"_a, "cost_weights"_a, "wall_distance"_a, "wall_meta"_a, "corners"_a,
+            "high_priority"_a = true)
         .def(
             "optimize",
             [](mppi::RPGDCpu& self, Array state, Array waypoints, OutArray q, OutArray adam_m, OutArray adam_v,

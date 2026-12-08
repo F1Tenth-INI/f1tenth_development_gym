@@ -11,6 +11,8 @@ Settings (utilities/Settings.py, also on the command line, e.g. --MPPI_CPP_BACKE
   MPPI_CPP_BACKEND: 'cpu', 'sycl' or None (sycl if it is built and loads, else cpu)
   MPPI_CPP_THREADS: cpu backend, number of threads. None: hardware threads minus 2 (minus 1 below 8)
   MPPI_CPP_DEVICE:  sycl backend, 'gpu', 'cpu' or None (SYCL's default device, which prefers a GPU)
+  MPPI_CPP_HIGH_PRIORITY: cpu backend, raise the planner threads' priority (macOS QoS user-interactive; Linux nice
+                    -10 with root / CAP_SYS_NICE). Fewer timing spikes when other processes load the CPU
 """
 import os
 
@@ -146,7 +148,8 @@ class MPPICppPlanner(template_planner):
             control_max=np.array([steering_limit, accel_limit], dtype=np.float32),
             motor_pid=bool(Settings.MOTOR_PID_IN_CAR_MODEL), seed=0,
             car_params=car_params, cost_weights=self._weights_array(),
-            wall_distance=wall_distance, wall_meta=wall_meta, corners=corners)
+            wall_distance=wall_distance, wall_meta=wall_meta, corners=corners,
+            high_priority=bool(getattr(Settings, 'MPPI_CPP_HIGH_PRIORITY', True)))
         print(f'Loading C++ MPPI Lite Planner ({self.backend} backend) on {self.mppi.device_name}')
 
         self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)

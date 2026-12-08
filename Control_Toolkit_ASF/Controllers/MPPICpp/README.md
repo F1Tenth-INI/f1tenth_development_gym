@@ -41,6 +41,15 @@ every sample is done, so a worker whose core the OS gives to another process mid
 scheduler time slice (10-60 ms seen on macOS). Leaving cores free for the sim, the renderer and the browser avoids
 most of that. The pool also does not wait for workers that wake up late: they find no samples left.
 
+`MPPI_CPP_HIGH_PRIORITY` (default True) raises the priority of the pool threads, for both mppi-cpp and rpgd-cpp:
+- macOS: the workers use the real-time (time constraint) thread policy, like audio threads. No sudo needed; the
+  kernel demotes a real-time thread that computes longer than its budget (10 ms), so it cannot take over a core.
+  The Python thread, which also runs the simulator, only gets QoS user-interactive.
+- Linux (the car): nice -10 per thread, which needs root or CAP_SYS_NICE; without it nothing changes.
+
+With all 16 hardware threads of an i9 busy with other processes, rpgd-cpp went from ~4.5 ms average and up to
+50-90 ms spikes to ~2.5-3 ms and mostly < 11 ms; the remaining spikes come from the Python thread.
+
 ## rpgd-cpp
 
 Port of `rpgd-lite-jax` (`MPPILite/rpgd_jax_planner.py`): same population (8 plans of 40 steps, 4 elites,

@@ -6,7 +6,7 @@ and the control bounds, gradient_steps times. The plans run in parallel on a thr
 The population management (elites, time shift, resampling, Adam state shifts, warm start) is the JAX planner's,
 in numpy, as here below.
 
-Needs the CPU module (build.sh). Settings: MPPI_CPP_THREADS (None: hardware threads minus 2, at most batch_size).
+Needs the CPU module (build.sh). Settings: MPPI_CPP_THREADS (None: hardware threads minus 2, at most batch_size), MPPI_CPP_HIGH_PRIORITY.
 """
 import importlib
 
@@ -115,7 +115,8 @@ class RPGDCppPlanner(template_planner):
             gradient_steps=self.gradient_steps, max_waypoints=max(int(Settings.LOOK_AHEAD_STEPS), 1),
             dt=float(self.dt), learning_rate=0.01, grad_clip=5.0, control_min=CONTROL_MIN, control_max=CONTROL_MAX,
             motor_pid=bool(Settings.MOTOR_PID_IN_CAR_MODEL), car_params=car_params,
-            cost_weights=self._weights_array(), wall_distance=wall_distance, wall_meta=wall_meta, corners=corners)
+            cost_weights=self._weights_array(), wall_distance=wall_distance, wall_meta=wall_meta, corners=corners,
+            high_priority=bool(getattr(Settings, 'MPPI_CPP_HIGH_PRIORITY', True)))
         if not self.quiet:
             print(f'Loading C++ RPGD Lite Planner on {self.rpgd.device_name}')
 
