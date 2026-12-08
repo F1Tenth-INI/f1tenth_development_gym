@@ -53,6 +53,7 @@ _CONTROLLER_CHOICES = [
     "mppi-lite-jax",
     "mppi-c",
     "rpgd-lite-jax",
+    "mppi-sycl",
     "mpc-acados",
     "example",
     "sac_agent",

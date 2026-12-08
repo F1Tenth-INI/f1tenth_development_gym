@@ -1,0 +1,181 @@
+"""MPPI Lite in C++/SYCL: runs on Intel GPUs (integrated Arc, e.g. Core Ultra) or the CPU.
+
+Same sampling, car model (ODE:pacejka), costs and weighting as mppi_lite_jax_planner.py. The whole rollout of a
+sample runs in one GPU work-item, so one control step is two kernel launches (see cpp/mppi_sycl.hpp).
+
+Build the C++ module first (needs Intel oneAPI DPC++ and nanobind), see build.sh:
+    source /opt/intel/oneapi/setvars.sh && pip install nanobind && ./build.sh
+
+Settings (utilities/Settings.py, also as --MPPI_SYCL_DEVICE on the command line):
+  MPPI_SYCL_DEVICE: 'gpu', 'cpu' or None (SYCL's default device, which prefers a GPU).
+"""
+import os
+
+import numpy as np
+import yaml
+from PIL import Image
+from scipy import ndimage
+
+from Control_Toolkit_ASF.Controllers import template_planner
+from utilities.car_files.vehicle_parameters import VehicleParameters
+from utilities.map_scale import scale_map_metadata
+from utilities.render_utilities import RenderUtils
+from utilities.Settings import Settings
+from utilities.waypoint_utils import WaypointUtils
+
+try:
+    from Control_Toolkit_ASF.Controllers.MPPISycl import mppi_sycl_ext
+except ImportError as e:  # not built, or the oneAPI runtime is not on the library path
+    mppi_sycl_ext = None
+    _IMPORT_ERROR = e
+
+# Same weights as the JAX planner (see mppi_lite_jax_planner.DEFAULT_COST_WEIGHTS for comments)
+DEFAULT_COST_WEIGHTS = {
+    'lateral': 5.0,
+    'heading': 2.0,
+    'speed': 0.0,
+    'speed_factor': 0.0,
+    'progress': 3.0,
+    'border': 200.0,
+    'border_margin': 0.1,
+    'wall': 200.0,
+    'wall_margin': 0.3,
+    'crash': 1000.0,
+    'crash_margin': 0.15,
+    'angular_control': 0.1,
+    'translational_control': 0.01,
+    'angular_smoothness': 1.0,
+    'translational_smoothness': 0.01,
+    'terminal_lateral': 25.0,
+    'terminal_heading': 5.0,
+    'terminal_speed': 1000.0,
+    'terminal_speed_factor': 1.0,
+    'terminal_heading_bound': 500.0,
+    'terminal_max_heading': 0.087,
+    'temperature': 3.0,
+}
+# Field order of mppi::CostWeights in cpp/mppi_core/cost.hpp
+COST_WEIGHT_NAMES = list(DEFAULT_COST_WEIGHTS.keys())
+
+
+def load_wall_map(car_length, car_width):
+    """Wall distance grid of the current map, as in shared_cost_jax.load_wall_map.
+    Returns (distance (H, W), [origin_x, origin_y, cos, sin, resolution], body corners (4, 2))."""
+    yaml_path = Settings.MAP_CONFIG_FILE
+    with open(yaml_path, 'r') as f:
+        metadata = scale_map_metadata(yaml.safe_load(f))
+    image = np.array(Image.open(os.path.join(os.path.dirname(yaml_path), metadata['image'])).transpose(Image.FLIP_TOP_BOTTOM))
+    if image.ndim == 3:
+        image = image[..., 0]
+    resolution = float(metadata['resolution'])
+    distance = resolution * ndimage.distance_transform_edt(image.astype(np.float64) > 128.0)
+    if Settings.BLANK_MAP:
+        distance = np.full_like(distance, 1e3)
+    origin = metadata['origin']
+    meta = np.array([origin[0], origin[1], np.cos(origin[2]), np.sin(origin[2]), resolution], dtype=np.float32)
+    half_l, half_w = 0.5 * car_length, 0.5 * car_width
+    corners = np.array([[-half_l, half_w], [-half_l, -half_w], [half_l, -half_w], [half_l, half_w]], dtype=np.float32)
+    return np.ascontiguousarray(distance, dtype=np.float32), meta, corners
+
+
+class MPPISyclPlanner(template_planner):
+
+    def __init__(self, device=None):
+        if mppi_sycl_ext is None:
+            raise ImportError(
+                f'mppi-sycl: the C++ module is not available ({_IMPORT_ERROR}). Build it with '
+                f'Control_Toolkit_ASF/Controllers/MPPISycl/build.sh and source oneAPI\'s setvars.sh before running.')
+        super().__init__()
+
+        self.simulation_index = 0
+        self.car_state = None
+        self.waypoints = None
+        self.imu_data = None
+        self.car_state_history = []
+
+        self.render_utils = RenderUtils()
+        self.waypoint_utils = WaypointUtils()
+
+        self.angular_control = 0
+        self.translational_control = 0
+        self.control_index = 0
+
+        self.dt = Settings.TIMESTEP_CONTROL
+        self.batch_size = 512
+        self.horizon = 35
+        self.intermediate_steps = 2
+        self.noise_std = (0.1, 0.6)  # [steering, acceleration] sampling noise
+        self.n_render = 20           # rollouts copied back for rendering
+
+        self.delay_steps = int(round(Settings.CONTROL_DELAY / self.dt))
+        self.cost_weights = dict(DEFAULT_COST_WEIGHTS)
+
+        vp = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE)
+        car_params = vp.to_np_array().astype(np.float32)
+        if Settings.FRICTION_FOR_CONTROLLER is not None:
+            car_params[0] = Settings.FRICTION_FOR_CONTROLLER
+        mu = float(car_params[0])
+        steering_limit = vp.s_max / vp.steering_multiplier
+        accel_limit = min(vp.a_max, mu * vp.g) / vp.accel_multiplier
+        brake_limit = max(vp.a_min, -mu * vp.g) / vp.brake_multiplier
+        wall_distance, wall_meta, corners = load_wall_map(vp.length, vp.width)
+
+        if device is None:
+            device = getattr(Settings, 'MPPI_SYCL_DEVICE', None)
+        self.mppi = mppi_sycl_ext.MPPISycl(
+            device=device or '', batch_size=self.batch_size, horizon=self.horizon,
+            intermediate_steps=self.intermediate_steps, delay_steps=self.delay_steps,
+            max_waypoints=max(int(Settings.LOOK_AHEAD_STEPS), 1), n_render=self.n_render, dt=float(self.dt),
+            noise_std=np.array(self.noise_std, dtype=np.float32),
+            control_min=np.array([-steering_limit, brake_limit], dtype=np.float32),
+            control_max=np.array([steering_limit, accel_limit], dtype=np.float32),
+            motor_pid=bool(Settings.MOTOR_PID_IN_CAR_MODEL), seed=0,
+            car_params=car_params, cost_weights=self._weights_array(),
+            wall_distance=wall_distance, wall_meta=wall_meta, corners=corners)
+        print(f'Loading SYCL MPPI Lite Planner on {self.mppi.device_name}')
+
+        self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)
+        self._plan = np.zeros((self.horizon, 2), dtype=np.float32)
+        self._trajectory = np.zeros((self.horizon, 10), dtype=np.float32)
+        self._costs = np.zeros(self.batch_size, dtype=np.float32)
+        self._rollouts = np.zeros((self.n_render, self.horizon, 10), dtype=np.float32)
+
+    def _weights_array(self):
+        return np.array([self.cost_weights[k] for k in COST_WEIGHT_NAMES], dtype=np.float32)
+
+    def set_cost_weights(self, **weights):
+        self.cost_weights.update(weights)
+        self.mppi.set_cost_weights(self._weights_array())
+
+    def reset(self):
+        super().reset()
+        self.mppi.reset()
+        self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)
+
+    def plan(self, state, waypoints, noise=None):
+        """One MPPI step. noise: optional (batch, horizon, 2) instead of the internal RNG (tests)."""
+        self.mppi.plan(np.ascontiguousarray(state, dtype=np.float32),
+                       np.ascontiguousarray(waypoints, dtype=np.float32),
+                       np.ascontiguousarray(self.sent_controls, dtype=np.float32),
+                       None if noise is None else np.ascontiguousarray(noise, dtype=np.float32),
+                       self._plan, self._trajectory, self._costs, self._rollouts)
+        return self._plan.copy()
+
+    def process_observation(self, controller_observation):
+        state = self.get_car_state(controller_observation)
+        Q_sequence = self.plan(state, controller_observation["next_waypoints"])
+
+        self.rollout_trajectories = self._rollouts.copy()
+        self.trajectory_costs = self._costs.copy()
+        self.optimal_trajectory = self._trajectory.copy()
+        self.render_utils.update_mpc(
+            rollout_trajectory=self.rollout_trajectories,
+            optimal_trajectory=np.expand_dims(self.optimal_trajectory, axis=0),
+        )
+
+        # Q_sequence[:delay_steps] are the controls already in the delay buffer; this one is applied next
+        self.angular_control, self.translational_control = Q_sequence[self.delay_steps]
+        if self.delay_steps > 0:
+            self.sent_controls = np.concatenate([self.sent_controls[1:], Q_sequence[self.delay_steps][None]], axis=0)
+        self.control_index += 1
+        return float(self.angular_control), float(self.translational_control)
