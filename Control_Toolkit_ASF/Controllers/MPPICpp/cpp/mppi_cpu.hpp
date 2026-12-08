@@ -3,6 +3,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -15,6 +16,10 @@
 namespace mppi {
 
 // Runs fn(i) for i in [0, n) on the pool threads and the calling thread. Threads stay alive between calls.
+// parallel_for returns as soon as all n items are done: it does not wait for workers that were not scheduled in
+// time (another process on their core), those find no work left when they wake up and go back to sleep. Indices
+// are claimed from a ticket that also holds the job's generation, so a worker that wakes up late never runs an
+// index of a later job with an old job's fn.
 class ThreadPool {
 public:
     explicit ThreadPool(int n_threads);
@@ -24,20 +29,22 @@ public:
 
 private:
     void work();
+    // Claims and runs indices of job `generation` until none are left
+    void run_items(uint32_t generation, int n, const std::function<void(int)>& fn);
     std::vector<std::thread> workers_;
     std::mutex mutex_;
     std::condition_variable start_cv_, done_cv_;
     const std::function<void(int)>* fn_ = nullptr;
     int n_ = 0;
-    std::atomic<int> next_{0};
-    int busy_ = 0;
-    unsigned generation_ = 0;
+    uint32_t generation_ = 0;
+    std::atomic<uint64_t> ticket_{0};  // generation << 32 | next index
+    std::atomic<int> done_{0};         // items of the current job finished
     bool stop_ = false;
 };
 
 class MPPICpu {
 public:
-    // n_threads <= 0: all hardware threads
+    // n_threads <= 0: hardware threads minus 2 (minus 1 below 8), see resolve_threads
     MPPICpu(int n_threads, const PlannerConfig& config, const CarParams& car_params, const CostWeights& weights,
             const float* wall_distance, int wall_height, int wall_width, const float wall_meta[5],
             const float corners[4][2]);

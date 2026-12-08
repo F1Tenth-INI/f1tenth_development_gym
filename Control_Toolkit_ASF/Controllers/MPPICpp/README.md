@@ -30,7 +30,13 @@ python run.py --CONTROLLER mppi-cpp --MPPI_CPP_BACKEND sycl --MPPI_CPP_DEVICE gp
 ```
 
 On a 4-core cloud CPU (Linux): cpu backend ~2 ms per control step, sycl backend on the CPU (OpenCL) ~0.8 ms
-(it vectorizes over samples), `mppi-lite-jax` ~7 ms. Same lap times.
+(it vectorizes over samples), `mppi-lite-jax` ~7 ms. Same lap times. On an 8-core/16-thread i9 (macOS) the cpu
+backend takes ~1.2 ms.
+
+The cpu backend uses all hardware threads minus 2 by default (minus 1 below 8 threads). A control step ends only when
+every sample is done, so a worker whose core the OS gives to another process mid-sample delays the step by a
+scheduler time slice (10-60 ms seen on macOS). Leaving cores free for the sim, the renderer and the browser avoids
+most of that. The pool also does not wait for workers that wake up late: they find no samples left.
 
 ## Layout
 

@@ -21,7 +21,7 @@ using DeviceArg = std::string;  // "gpu", "cpu" or "" (default)
 #include "mppi_cpu.hpp"
 #define MPPI_MODULE mppi_cpu_ext
 using Planner = mppi::MPPICpu;
-using DeviceArg = int;  // number of threads, <= 0: all
+using DeviceArg = int;  // number of threads, <= 0: hardware threads minus 2 (minus 1 below 8)
 #endif
 
 namespace nb = nanobind;

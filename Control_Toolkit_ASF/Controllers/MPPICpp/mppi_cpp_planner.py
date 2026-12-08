@@ -9,7 +9,7 @@ Build the C++ module first, see build.sh:
 
 Settings (utilities/Settings.py, also on the command line, e.g. --MPPI_CPP_BACKEND sycl):
   MPPI_CPP_BACKEND: 'cpu', 'sycl' or None (sycl if it is built and loads, else cpu)
-  MPPI_CPP_THREADS: cpu backend, number of threads. None: all hardware threads
+  MPPI_CPP_THREADS: cpu backend, number of threads. None: hardware threads minus 2 (minus 1 below 8)
   MPPI_CPP_DEVICE:  sycl backend, 'gpu', 'cpu' or None (SYCL's default device, which prefers a GPU)
 """
 import os

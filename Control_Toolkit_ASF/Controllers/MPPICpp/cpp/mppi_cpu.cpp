@@ -20,51 +20,69 @@ ThreadPool::~ThreadPool() {
     for (auto& t : workers_) t.join();
 }
 
+void ThreadPool::run_items(uint32_t generation, int n, const std::function<void(int)>& fn) {
+    const uint64_t tag = uint64_t(generation) << 32;
+    uint64_t t = ticket_.load();
+    for (;;) {
+        if ((t & ~0xffffffffull) != tag || int(t & 0xffffffffu) >= n) return;  // a later job, or none left
+        if (!ticket_.compare_exchange_weak(t, t + 1)) continue;               // t now holds the current ticket
+        fn(int(t & 0xffffffffu));
+        // The caller returns (and fn dies) only after all n are counted, so fn stays valid while an index is held
+        if (done_.fetch_add(1) + 1 == n) {
+            { std::lock_guard<std::mutex> lock(mutex_); }  // the caller is either before its check or waiting
+            done_cv_.notify_one();
+        }
+        t = ticket_.load();
+    }
+}
+
 void ThreadPool::work() {
-    unsigned seen = 0;
+    uint32_t seen = 0;
     for (;;) {
         const std::function<void(int)>* fn;
         int n;
+        uint32_t generation;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             start_cv_.wait(lock, [&] { return stop_ || generation_ != seen; });
             if (stop_) return;
-            seen = generation_;
+            seen = generation = generation_;
             fn = fn_;
             n = n_;
         }
-        for (int i = next_.fetch_add(1); i < n; i = next_.fetch_add(1)) (*fn)(i);
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (--busy_ == 0) done_cv_.notify_one();
-        }
+        run_items(generation, n, *fn);  // fn is only called after claiming an index of this generation
     }
 }
 
 void ThreadPool::parallel_for(int n, const std::function<void(int)>& fn) {
-    if (workers_.empty()) {
+    if (workers_.empty() || n <= 1) {
         for (int i = 0; i < n; ++i) fn(i);
         return;
     }
+    uint32_t generation;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        generation = ++generation_;
         fn_ = &fn;
         n_ = n;
-        next_.store(0);
-        busy_ = int(workers_.size());
-        ++generation_;
+        done_.store(0);
+        ticket_.store(uint64_t(generation) << 32);
     }
     start_cv_.notify_all();
-    for (int i = next_.fetch_add(1); i < n; i = next_.fetch_add(1)) fn(i);
+    run_items(generation, n, fn);
+    if (done_.load() == n) return;
     std::unique_lock<std::mutex> lock(mutex_);
-    done_cv_.wait(lock, [&] { return busy_ == 0; });
+    done_cv_.wait(lock, [&] { return done_.load() == n; });
 }
 
 namespace {
+// Default: leave cores free for the Python thread that calls plan(), the renderer and other processes. Using all
+// of them makes a step wait whenever the OS hands a worker's core to someone else mid-sample.
 int resolve_threads(int n) {
     if (n > 0) return n;
-    const unsigned hw = std::thread::hardware_concurrency();
-    return hw > 0 ? int(hw) : 1;
+    const int hw = int(std::thread::hardware_concurrency());
+    if (hw <= 0) return 1;
+    return hw >= 8 ? hw - 2 : std::max(hw - 1, 1);
 }
 }  // namespace
 

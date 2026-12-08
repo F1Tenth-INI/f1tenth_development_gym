@@ -20,7 +20,7 @@ class Settings():
     CONTROLLER = 'rpgd-lite-jax' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'mppi-cpp', 'example'
     # mppi-cpp (C++ MPPI Lite, build with Control_Toolkit_ASF/Controllers/MPPICpp/build.sh)
     MPPI_CPP_BACKEND = None  # 'cpu' (C++ threads), 'sycl' (Intel GPU) or None: sycl if built and loadable, else cpu
-    MPPI_CPP_THREADS = None  # cpu backend: number of threads, None = all hardware threads
+    MPPI_CPP_THREADS = None  # cpu backend: number of threads, None = hardware threads minus 2 (minus 1 below 8)
     MPPI_CPP_DEVICE = None  # sycl backend: 'gpu', 'cpu' or None (SYCL default device, prefers a GPU)
     MOTOR_PID_IN_CAR_MODEL = False  # If True: control[1] is desired speed and PI is used. If False: control[1] is direct acceleration.
 
