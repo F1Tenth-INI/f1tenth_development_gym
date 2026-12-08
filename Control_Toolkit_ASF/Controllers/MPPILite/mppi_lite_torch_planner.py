@@ -152,8 +152,9 @@ def car_dynamics_pacejka_torch(state, control, p, dt, intermediate_steps=1, moto
         F_yf = F_yf * lat_scale
         F_yr = F_yr * lat_scale
 
-        # Cornering resistance (no gradient, as in the JAX model)
-        cornering = -p['curve_resistance_factor'] * torch.sqrt(F_yf * F_yf + F_yr * F_yr) / m * smooth_sign
+        # Cornering resistance (no gradient, as in the JAX model). hypot, not sqrt(F_yf² + F_yr²): compiled on Intel
+        # XPU (Triton), sqrt(0) gives NaN, and both forces are exactly 0 when driving straight
+        cornering = -p['curve_resistance_factor'] * torch.hypot(F_yf, F_yr) / m * smooth_sign
         v_x_dot_p = (v_x_dot + cornering.detach()).clamp(-max_a_friction, max_a_friction)
 
         cos_delta, sin_delta = torch.cos(delta), torch.sin(delta)
