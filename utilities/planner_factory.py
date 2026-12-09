@@ -18,6 +18,14 @@ def initialize_planner(controller: str):
         from Control_Toolkit_ASF.Controllers.MPPILite.rpgd_jax_planner import RPGDPlanner
 
         planner = RPGDPlanner()
+    elif controller == "mppi-cpp":
+        from Control_Toolkit_ASF.Controllers.MPPICpp.mppi_cpp_planner import MPPICppPlanner
+
+        planner = MPPICppPlanner()
+    elif controller == "rpgd-cpp":
+        from Control_Toolkit_ASF.Controllers.MPPICpp.rpgd_cpp_planner import RPGDCppPlanner
+
+        planner = RPGDCppPlanner()
     elif controller == "mpc-acados":
         from Control_Toolkit_ASF.Controllers.MPCAcados.mpc_acados_planner import SafeMPCPlanner
 

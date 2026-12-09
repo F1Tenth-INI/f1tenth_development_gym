@@ -40,6 +40,10 @@ jobs:
       - name: Install sim
         run: python -m pip install -e sim/
 
+      - name: Install C++ planner build tools
+        # rpgd-cpp / mppi-cpp compile their C++ module on start (cmake and g++ are on the runner)
+        run: python -m pip install nanobind
+
       - name: Check submodules
         run: |
           if [ -z "$(ls -A SI_Toolkit)" ] || [ -z "$(ls -A Control_Toolkit)" ]; then
