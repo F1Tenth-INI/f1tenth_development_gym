@@ -3,14 +3,18 @@ import jax.numpy as jnp
 import numpy as np
 from functools import partial
 import optax
-import os
 
-from utilities.waypoint_utils import *
+from utilities.waypoint_utils import WaypointUtils
 from utilities.render_utilities import RenderUtils
 from utilities.Settings import Settings
 from Control_Toolkit_ASF.Controllers import template_planner
 from utilities.car_files.vehicle_parameters import VehicleParameters
-from utilities.state_utilities import NUMBER_OF_STATES, POSE_X_IDX, POSE_Y_IDX, LINEAR_VEL_X_IDX
+from Control_Toolkit_ASF.Controllers.MPPILite.shared_cost_jax import (
+    cost_function_batch_sequence_jax,
+    cost_function_sequence_jax,
+    load_wall_map,
+    wall_distance_jax,
+)
 
 from sim.f110_sim.envs.car_model_jax import (car_steps_sequential_jax)
 
@@ -18,6 +22,36 @@ from sim.f110_sim.envs.car_model_jax import (car_steps_sequential_jax)
 # Configure JAX for optimal GPU usage
 jax.config.update('jax_enable_x64', False)  # Use 32-bit for better GPU performance
 # jax.config.update('jax_default_device', jax.devices('gpu')[0] if jax.devices('gpu') else jax.devices('cpu')[0])
+
+# Cost weights. Passed to the jitted functions as a pytree, so changing a value needs no recompile.
+# Tuned on RCA1 (yokomo1 parameters, mu 0.5, CONTROL_DELAY 0.08, default state noise).
+DEFAULT_COST_WEIGHTS = {
+    'lateral': 5.0,           # (lateral offset from raceline [m])^2. Higher pulls the car onto the raceline, which passes close to wall tips
+    'heading': 2.0,           # (heading error to raceline [rad])^2
+    'speed': 0.0,             # (v - speed_factor * raceline speed)^2. Off: the raceline speeds exceed the grip in the RCA1 hairpins
+    'speed_factor': 0.0,      # scales the raceline speed profile
+    'progress': 3.0,          # reward per m/s driven along the raceline. Higher drives more raggedly and is slower
+    'border': 200.0,          # (penetration into the border margin [m])^2
+    'border_margin': 0.1,     # [m] distance of the car centre to the raceline's track edge (d_left / d_right) where the border cost starts
+    'wall': 200.0,            # (penetration of the closest body corner into the wall margin [m])^2
+    'wall_margin': 0.3,       # [m] wall distance of the closest body corner where the wall cost starts
+    'crash': 1000.0,          # constant per step once a body corner is closer than crash_margin to a wall
+    'crash_margin': 0.15,     # [m] the simulator crashes at 0.005. The rest is buffer for state noise and model error
+    'angular_control': 0.1,   # |steering command|
+    'translational_control': 0.01,  # |acceleration command|
+    'angular_smoothness': 1.0,      # (steering change per step)^2
+    'translational_smoothness': 0.01,  # (acceleration change per step)^2
+    # Terminal cost on the last state of the horizon (see terminal_cost_jax). Off for MPPI
+    'terminal_lateral': 25.0,        # (lateral offset from raceline [m])^2
+    'terminal_heading': 5.0,         # (heading error to raceline [rad])^2
+    'terminal_speed': 1000.0,        # (v - terminal_speed_factor * waypoint speed)^2, only above that speed. Slower is free: speed is rewarded by the stage progress cost
+    'terminal_speed_factor': 1.0,    # the waypoint speed is the maximum terminal speed
+    'terminal_heading_bound': 500.0, # (|heading error| - terminal_max_heading)^2, only beyond that bound
+    'terminal_max_heading': 0.087,   # [rad] (5 deg)
+    'temperature': 3.0,       # softmax temperature on (cost - min cost). Lower: one sample dominates and the steering jitters (0.1: ~40% more than 1.0)
+    'filter_tolerance': 20.0, # the smoothed plan is used unless its cost exceeds the raw plan's cost by more than this
+    'filter_clearance': 0.4,  # [m] ... and only while both plans keep their body corners this far from every wall
+}
 
 class MPPILitePlanner(template_planner):
 
@@ -64,26 +98,39 @@ class MPPILitePlanner(template_planner):
         self.translational_control = 0
         self.control_index = 0
 
-        self.dt = 0.04
+        self.dt = Settings.TIMESTEP_CONTROL
         self.batch_size = 512
-        self.horizon = 40
-        
-        # Control smoothness parameters
-        self.intra_horizon_smoothness_weight = 1.0  # Weight for smoothness within horizon
-        self.angular_smoothness_weight = 1.0  # Relative weight for angular control smoothness
-        self.translational_smoothness_weight = 0.1  # Relative weight for translational control smoothness
-        
-        # Control output smoothing
-        self.control_smoothing_alpha = 0.5  # EMA smoothing factor (0 = no smoothing, 1 = no memory)
-        self.last_executed_angular = 0.0
-        self.last_executed_translational = 0.0
+        self.horizon = 35
+        self.intermediate_steps = 2  # Euler substeps per control step. 1 is too coarse at the hairpins, 4 (sim resolution) is no better
+        self.noise_std = (0.1, 0.6)  # [steering, acceleration] sampling noise
+        # Odd window of a Savitzky-Golay filter (quadratic) on the weighted plan. 0: off. 9 makes the steering ~4x
+        # calmer at equal lap time, but on RCA1 it raised the crash rate from ~2.5% to ~6-8% per lap (hairpin wall tips)
+        self.plan_filter_window = 0
+
+        # Controls already sent but not yet applied (CONTROL_DELAY). They are fixed at the start of every rollout.
+        self.delay_steps = int(round(Settings.CONTROL_DELAY / self.dt))
+        self.cost_weights = {k: jnp.float32(v) for k, v in DEFAULT_COST_WEIGHTS.items()}
 
         self.last_Q_sq = np.zeros((self.horizon, 2), dtype=np.float32)
-        self.car_params_array = VehicleParameters('mpc_car_parameters.yml').to_np_array().astype(np.float32)
+        self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)
+        self.car_params_array = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE).to_np_array().astype(np.float32)
+        if Settings.FRICTION_FOR_CONTROLLER is not None:
+            self.car_params_array[0] = Settings.FRICTION_FOR_CONTROLLER
+
+        # Commands beyond these limits saturate in the car model (steering angle limit, acceleration and
+        # friction limits after the multipliers). Sampling outside them only makes the plan drift.
+        vp = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE)
+        mu = float(self.car_params_array[0])
+        steering_limit = vp.s_max / vp.steering_multiplier
+        accel_limit = min(vp.a_max, mu * vp.g) / vp.accel_multiplier
+        brake_limit = max(vp.a_min, -mu * vp.g) / vp.brake_multiplier
         
         # Ensure car params are on the selected device
         with jax.default_device(self.default_device):
             self.car_params_jax = jnp.array(self.car_params_array)
+            self.control_limits = jnp.array([[-steering_limit, brake_limit], [steering_limit, accel_limit]], dtype=jnp.float32)
+
+        self.wall_map = load_wall_map(vp.length, vp.width, self.default_device)
 
         self.key = jax.random.PRNGKey(0)
         
@@ -96,21 +143,23 @@ class MPPILitePlanner(template_planner):
         # Create dummy data for compilation
         dummy_state = jnp.zeros(10, dtype=jnp.float32)
         dummy_last_Q = jnp.zeros((self.horizon, 2), dtype=jnp.float32)
-        dummy_waypoints = jnp.zeros((100, 6), dtype=jnp.float32)
+        dummy_waypoints = jnp.zeros((Settings.LOOK_AHEAD_STEPS, 10), dtype=jnp.float32)
         dummy_key = jax.random.PRNGKey(42)
         
         print("Compiling process_observation_jax...")
         
         # Trigger compilation on the selected device
         _ = process_observation_jax(
-            dummy_state, dummy_last_Q, self.batch_size, self.horizon,
-            self.car_params_jax, dummy_waypoints, dummy_key,
-            execute_control_index=4,
-            intra_horizon_smoothness_weight=self.intra_horizon_smoothness_weight,
-            angular_smoothness_weight=self.angular_smoothness_weight,
-            translational_smoothness_weight=self.translational_smoothness_weight
+            dummy_state, dummy_last_Q, jnp.array(self.sent_controls), self.batch_size, self.horizon,
+            self.car_params_jax, dummy_waypoints, dummy_key, self.cost_weights, self.wall_map, self.control_limits,
+            self.delay_steps, self.dt, self.intermediate_steps, self.noise_std, self.plan_filter_window
         )
         print(f"JAX functions compiled and ready for execution on {self.default_device}!")
+
+    def reset(self):
+        super().reset()
+        self.last_Q_sq = np.zeros((self.horizon, 2), dtype=np.float32)
+        self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)
 
     def process_observation(self, controller_observation):
         # Ensure all data is on the default device
@@ -119,192 +168,100 @@ class MPPILitePlanner(template_planner):
             waypoints = jnp.array(controller_observation["next_waypoints"], dtype=jnp.float32)
 
             self.key, subkey = jax.random.split(self.key)
-            
-            Q_sequence, optimal_traj, state_batch_sequence, total_cost_batch = process_observation_jax(
-                s, jnp.array(self.last_Q_sq), self.batch_size, self.horizon,
-                self.car_params_jax, waypoints, subkey,
-                execute_control_index=4,
-                intra_horizon_smoothness_weight=self.intra_horizon_smoothness_weight,
-                angular_smoothness_weight=self.angular_smoothness_weight,
-                translational_smoothness_weight=self.translational_smoothness_weight
-            )
 
-            # Get CPU devices safely for Adam optimization
-            try:
-                cpu_devices = [d for d in jax.devices() if d.device_kind == 'cpu']
-                cpu_device = cpu_devices[0] if cpu_devices else self.default_device
-                
-                # Move data to CPU for Adam optimization
-                with jax.default_device(cpu_device):
-                    Q_sequence_cpu = jax.device_put(Q_sequence, cpu_device)
-                    s_cpu = jax.device_put(s, cpu_device)
-                    car_params_cpu = jax.device_put(self.car_params_jax, cpu_device)
-                    waypoints_cpu = jax.device_put(waypoints, cpu_device)
-                
-                    Q_sequence_refined = refine_optimal_control_adam(
-                        Q_sequence_cpu, s_cpu, car_params_cpu, waypoints_cpu, self.horizon
-                    )
-                    # Q_sequence_refined = Q_sequence_cpu
-                    
-                    # Move refined result back to default device
-                    Q_sequence = jax.device_put(Q_sequence_refined, self.default_device)
-                    
-            except Exception as e:
-                print(f"Warning: Adam optimization failed: {e}, using unrefined sequence")
-                # Use the original Q_sequence if refinement fails
+            Q_sequence, optimal_traj, state_batch_sequence, total_cost_batch = process_observation_jax(
+                s, jnp.array(self.last_Q_sq), jnp.array(self.sent_controls), self.batch_size, self.horizon,
+                self.car_params_jax, waypoints, subkey, self.cost_weights, self.wall_map, self.control_limits,
+                self.delay_steps, self.dt, self.intermediate_steps, self.noise_std, self.plan_filter_window
+            )
 
             # Move results back to CPU for rendering (if needed)
             self.rollout_trajectories = np.array(state_batch_sequence)
             self.trajectory_costs = np.array(total_cost_batch)
-            
+
             self.optimal_trajectory = np.array(optimal_traj)
             self.render_utils.update_mpc(
                 rollout_trajectory=self.rollout_trajectories[:20,:,:],
                 optimal_trajectory=np.expand_dims(self.optimal_trajectory, axis=0),
             )
 
-            execute_control_index = int(Settings.CONTROL_DELAY / self.dt)
-            raw_angular, raw_translational = Q_sequence[execute_control_index]
-            
-            # Apply exponential moving average smoothing to control outputs
-            self.angular_control = (self.control_smoothing_alpha * float(raw_angular) + 
-                                  (1 - self.control_smoothing_alpha) * self.last_executed_angular)
-            self.translational_control = (self.control_smoothing_alpha * float(raw_translational) + 
-                                        (1 - self.control_smoothing_alpha) * self.last_executed_translational)
-            
-            # Update last executed values for next iteration
-            self.last_executed_angular = self.angular_control
-            self.last_executed_translational = self.translational_control
-            
-            self.last_Q_sq = np.array(Q_sequence)
+            # Q_sequence[:delay_steps] are the controls already in the delay buffer; this one is applied next
+            Q_sequence = np.array(Q_sequence)
+            self.angular_control, self.translational_control = Q_sequence[self.delay_steps]
+
+            if self.delay_steps > 0:
+                self.sent_controls = np.concatenate([self.sent_controls[1:], Q_sequence[self.delay_steps][None]], axis=0)
+            self.last_Q_sq = Q_sequence
             self.control_index += 1
 
             return float(self.angular_control), float(self.translational_control)
 
 
 @jax.jit
-def compute_waypoint_distance_jax(state, waypoints):
-    dx = state[POSE_X_IDX] - waypoints[:, 1]
-    dy = state[POSE_Y_IDX] - waypoints[:, 2]
-    dist_sq = dx ** 2 + dy ** 2
-    min_dist_sq = jnp.min(dist_sq)
-    min_idx = jnp.argmin(dist_sq)
-    return min_dist_sq, min_idx
-
-@jax.jit
-def cost_function_jax(state, control, waypoints):
-    waypoint_dist_sq, min_idx = compute_waypoint_distance_jax(state, waypoints)
-    angular_control_cost = jnp.abs(control[0]) * 1.0
-    translational_control_cost = jnp.abs(control[1]) * 0.1
-    waypoint_cost = waypoint_dist_sq * 10.0
-    target_speed = waypoints[min_idx, 5]
-    speed_cost = 0.5 * (state[LINEAR_VEL_X_IDX] - target_speed) ** 2
-    
-    # Add quadratic penalty for large angular controls to discourage extreme values
-    angular_quadratic_penalty = control[0] ** 2 * 15.0  # Heavy penalty for large steering angles
-    
-    return speed_cost + angular_control_cost + translational_control_cost + waypoint_cost + angular_quadratic_penalty
-
-@jax.jit
-def cost_function_sequence_jax(state_sequence, control_sequence, waypoints, 
-                              intra_horizon_smoothness_weight=2.0, 
-                              angular_smoothness_weight=1.0, 
-                              translational_smoothness_weight=0.1):
-    # Standard cost for each state-control pair
-    cost_fn = lambda s, u: cost_function_jax(s, u, waypoints)
-    standard_costs = jax.vmap(cost_fn)(state_sequence, control_sequence)
-    
-    # Intra-horizon smoothness penalty - penalize sudden changes within the control sequence
-    control_diff = control_sequence[1:] - control_sequence[:-1]
-    
-    # Individual step smoothness costs
-    step_angular_smoothness = control_diff[:, 0] ** 2 * intra_horizon_smoothness_weight * angular_smoothness_weight
-    step_translational_smoothness = control_diff[:, 1] ** 2 * intra_horizon_smoothness_weight * translational_smoothness_weight
-    step_smoothness_costs = step_angular_smoothness + step_translational_smoothness
-    
-    # Add individual smoothness penalties to corresponding cost elements
-    total_costs = standard_costs.at[1:].add(step_smoothness_costs)
-    
-    # Also add overall smoothness penalty to first element for extra emphasis
-    total_smoothness_penalty = jnp.sum(step_smoothness_costs) * 0.1  # Small additional overall penalty
-    total_costs = total_costs.at[0].add(total_smoothness_penalty)
-    
-    return total_costs
-
-@jax.jit
-def cost_function_batch_sequence_jax(state_batch_sequence, Q_batch_sequence, waypoints, 
-                                   discount_factor=0.99, 
-                                   intra_horizon_smoothness_weight=2.0,
-                                   angular_smoothness_weight=1.0, 
-                                   translational_smoothness_weight=0.1):
-    horizon = Q_batch_sequence.shape[1]
-    discount = discount_factor ** jnp.arange(horizon - 1, -1, -1)
-    
-    def compute_total_cost(states, controls):
-        # Standard sequence cost with intra-horizon smoothness only
-        sequence_costs = cost_function_sequence_jax(states, controls, waypoints, 
-                                                  intra_horizon_smoothness_weight,
-                                                  angular_smoothness_weight, 
-                                                  translational_smoothness_weight)
-        return sequence_costs * discount
-    
-    cost_batch = jax.vmap(compute_total_cost)(state_batch_sequence, Q_batch_sequence)
-    return cost_batch
-
-@jax.jit
-def exponential_weighting_jax(Q_batch_sequence, total_cost_batch, temperature=5.):
-    weights = jax.nn.softmax(-total_cost_batch / temperature)
-    Q_weighted = Q_batch_sequence * weights[:, None, None]
-    Q_mean = jnp.sum(Q_weighted, axis=0)
-    return Q_mean
+def exponential_weighting_jax(Q_batch_sequence, total_cost_batch, temperature):
+    weights = jax.nn.softmax(-(total_cost_batch - jnp.min(total_cost_batch)) / temperature)
+    return jnp.sum(Q_batch_sequence * weights[:, None, None], axis=0)
 
 
-# Use the car dynamics functions from dynamic_model_pacejka_jax.py
-# No need to redefine them here - they're imported above
+def savgol_filter_jax(Q_sequence, window):
+    """Quadratic Savitzky-Golay smoothing along the horizon, edges padded by repetition."""
+    offsets = np.arange(window) - window // 2
+    kernel = np.linalg.pinv(np.vander(offsets, 3, increasing=True))[0]
+    padded = jnp.pad(Q_sequence, ((window // 2, window // 2), (0, 0)), mode='edge')
+    return jax.vmap(lambda c: jnp.convolve(c, jnp.array(kernel[::-1], dtype=jnp.float32), mode='valid'),
+                    in_axes=1, out_axes=1)(padded)
 
-@partial(jax.jit, static_argnames=["batch_size", "horizon", "execute_control_index"])
-def process_observation_jax(state, last_Q_sq, batch_size, horizon, car_params, waypoints, key,
-                          execute_control_index=4,
-                          intra_horizon_smoothness_weight=2.0,
-                          angular_smoothness_weight=1.0,
-                          translational_smoothness_weight=0.1):
+
+@partial(jax.jit, static_argnames=["batch_size", "horizon", "delay_steps", "dt", "intermediate_steps", "noise_std",
+                                   "plan_filter_window"])
+def process_observation_jax(state, last_Q_sq, sent_controls, batch_size, horizon, car_params, waypoints, key, w, wall_map, control_limits,
+                            delay_steps, dt, intermediate_steps, noise_std, plan_filter_window):
     s_batch = jnp.repeat(state[None, :], batch_size, axis=0)
-    base_Q = jnp.roll(last_Q_sq, shift=-1, axis=0).at[-1].set(jax.random.normal(key, (2,), dtype=jnp.float32))
+    # Warm start: shift the last plan by one step and repeat its last control
+    base_Q = jnp.concatenate([last_Q_sq[1:], last_Q_sq[-1:]], axis=0)
 
-    # jax print for debugging
-    # jax.debug.print("last_Q first 3 values: {}", last_Q_sq[:3])
-    # jax.debug.print("base_Q first 3 values: {}, base_Q last element: {}", base_Q[:3], base_Q[-1])
-    
     Q_batch_sequence = jnp.repeat(base_Q[None, :, :], batch_size, axis=0)
     key1, key2 = jax.random.split(key)
     noise = jnp.stack([
-        jax.random.normal(key1, (batch_size, horizon)) * 0.1,
-        jax.random.normal(key2, (batch_size, horizon)) * 1.2
+        jax.random.normal(key1, (batch_size, horizon)) * noise_std[0],
+        jax.random.normal(key2, (batch_size, horizon)) * noise_std[1]
     ], axis=-1)
-    Q_batch_sequence += noise
-    Q_batch_sequence = jnp.clip(Q_batch_sequence, jnp.array([-0.4, -5.0]), jnp.array([0.4, 20.0]))
+    noise = noise.at[0].set(0.0)  # sample 0 re-evaluates the shifted last plan
+    Q_batch_sequence = jnp.clip(Q_batch_sequence + noise, control_limits[0], control_limits[1])
+    # The first delay_steps controls are already in the delay buffer
+    Q_batch_sequence = Q_batch_sequence.at[:, :delay_steps].set(sent_controls)
+
     traj_batch = jax.vmap(lambda s_single, Q_single: car_steps_sequential_jax(
-        s_single, Q_single, car_params, 0.04, horizon, model_type='pacejka'
+        s_single, Q_single, car_params, dt, horizon, model_type='pacejka',
+        intermediate_steps=intermediate_steps
     ))(s_batch, Q_batch_sequence)
-    
-    # Compute costs with only intra-horizon smoothness
-    cost_batch = cost_function_batch_sequence_jax(
-        traj_batch, Q_batch_sequence, waypoints, 0.99,
-        intra_horizon_smoothness_weight, angular_smoothness_weight, translational_smoothness_weight
-    )
-    
+
+    cost_batch = cost_function_batch_sequence_jax(traj_batch, Q_batch_sequence, waypoints, w, wall_map)
     total_cost = jnp.sum(cost_batch, axis=1)
-    Q_sequence = exponential_weighting_jax(Q_batch_sequence, total_cost)
-    optimal_trajectory = car_steps_sequential_jax(state, Q_sequence, car_params, 0.04, horizon, model_type='pacejka')
+    Q_sequence = exponential_weighting_jax(Q_batch_sequence, total_cost, w['temperature'])
+    if plan_filter_window > 1:
+        # The smoothed plan was never evaluated: check it against the raw one, it may cut a hairpin too close.
+        # It must not cost much more, and both plans must stay clear of the walls: near wall tips the raw plan steers sharper
+        Q_smooth = savgol_filter_jax(Q_sequence, plan_filter_window)
+        Q_smooth = jnp.clip(Q_smooth.at[:delay_steps].set(sent_controls), control_limits[0], control_limits[1])
+        def plan_cost_and_clearance(Q):
+            traj = car_steps_sequential_jax(state, Q, car_params, dt, horizon, model_type='pacejka',
+                                            intermediate_steps=intermediate_steps)
+            clearance = jnp.min(jax.vmap(lambda s: wall_distance_jax(s, wall_map))(traj))
+            return jnp.sum(cost_function_sequence_jax(traj, Q, waypoints, w, wall_map)), clearance
+        cost_smooth, clearance_smooth = plan_cost_and_clearance(Q_smooth)
+        cost_raw, clearance_raw = plan_cost_and_clearance(Q_sequence)
+        use_smooth = ((cost_smooth <= cost_raw + w['filter_tolerance'])
+                      & (jnp.minimum(clearance_smooth, clearance_raw) >= w['filter_clearance']))
+        Q_sequence = jnp.where(use_smooth, Q_smooth, Q_sequence)
+    optimal_trajectory = car_steps_sequential_jax(state, Q_sequence, car_params, dt, horizon,
+                                                  model_type='pacejka', intermediate_steps=intermediate_steps)
     return Q_sequence, optimal_trajectory, traj_batch, total_cost
 
 
 
 @partial(jax.jit, static_argnames=["horizon"])
-def refine_optimal_control_adam(Q_init, s0, car_params, waypoints, horizon, 
-                              intra_horizon_smoothness_weight=2.0,
-                              angular_smoothness_weight=1.0,
-                              translational_smoothness_weight=0.1):
+def refine_optimal_control_adam(Q_init, s0, car_params, waypoints, horizon, w, wall_map):
 
     # Alternative: Cosine decay schedule (often works better for optimization)
 
@@ -321,10 +278,7 @@ def refine_optimal_control_adam(Q_init, s0, car_params, waypoints, horizon,
 
     def cost_fn(Q_seq):
         traj = car_steps_sequential_jax(s0, Q_seq, car_params, 0.04, horizon=horizon, model_type='pacejka')
-        costs = cost_function_sequence_jax(traj, Q_seq, waypoints, 
-                                         intra_horizon_smoothness_weight,
-                                         angular_smoothness_weight, 
-                                         translational_smoothness_weight)
+        costs = cost_function_sequence_jax(traj, Q_seq, waypoints, w, wall_map)
         return jnp.sum(costs)
 
     def step(Q_seq, opt_state):
