@@ -93,6 +93,11 @@ if __name__ == "__main__":
             [*base, "--CONTROLLER", "rpgd-cpp", "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0", "--CONTROL_DELAY", "0.08"],
         ),
         (
+            # Same C++ module as rpgd-cpp (cpu backend on the CI runner)
+            "mppi-cpp",
+            [*base, "--CONTROLLER", "mppi-cpp", "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0", "--CONTROL_DELAY", "0.08"],
+        ),
+        (
             "mpc-acados",
             [*base, "--CONTROLLER", "mpc-acados", "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0", "--CONTROL_DELAY", "0.08"],
         ),
