@@ -235,6 +235,40 @@ class Settings():
     PLAN_EVERY_N_STEPS = 4 # in case of waypoints from MPC, plan the waypoints every Nth step
     
     
+    ## MPCC Controller (CONTROLLER = 'mpcc', Control_Toolkit_ASF/Controllers/MPCC) ##
+    # Safety certificate (also what an RL residual would be filtered by): the plan followed by a braking manoeuvre
+    # (brake while steering along the raceline) keeps the car corners off the walls and ends at standstill,
+    # checked on the car model before a command is applied. Driving style (the MPCC's own plan only) below.
+    MPCC_HORIZON = 30                 # stages of TIMESTEP_CONTROL of the optimized plan
+    MPCC_QP_ITERATIONS = 3            # linearize + solve per control step
+    MPCC_Q_PROGRESS = 20.0            # [1/m] reward on the arc length of the last planned state
+    MPCC_Q_CONTOUR = 0.5              # [1/m^2] lateral offset from the raceline, every stage
+    MPCC_Q_HEADING_END = 10.0         # [1/rad^2] heading relative to the raceline at the end of the plan
+    MPCC_R_RATE = [10.0, 1.0]         # change per stage of [steering command rad, accel command m/s^2]
+    MPCC_PROX_STATE = [0.1, 0.1, 1.0, 1.0, 1.0, 1.0, 10.0]  # distance to the linearization point: [x, y, psi, v_x, v_y, r, delta]. Larger values keep the plan from changing (it can get stuck near standstill)
+    MPCC_PROX_INPUT = [10.0, 0.1]     # same for [steering command, accel command]
+    MPCC_STATE_FILTER_GAIN = 0.15     # state filter: model prediction corrected towards the measurement by this share. 1: raw measurement
+    MPCC_WALL_MARGIN = 0.15           # [m] the plan keeps every car corner this far from the nearest map obstacle (soft)
+    MPCC_CHECK_MARGIN = 0.05          # [m] safety certificate: corners at least this far from obstacles over plan and braking manoeuvre
+    MPCC_MIN_FRICTION = 0.5           # the braking manoeuvre is simulated long enough to stop from v_max at this friction
+    MPCC_TAIL_BRAKE = 0.8             # braking manoeuvre: share of the strongest braking
+    MPCC_TAIL_K_HEADING = 1.0         # braking manoeuvre steering: heading feedback
+    MPCC_TAIL_K_LATERAL = 1.0         # braking manoeuvre steering: lateral-offset feedback (divided by |v_x| + 1)
+    # driving style of the plan (soft; not part of the safety certificate). None: off
+    MPCC_MAX_ACCEL = 0.6              # forward acceleration of the plan limited to this share of mu g (full throttle in a corner spins the car)
+    MPCC_SPEED_LIMIT_FACTOR = 0.9     # v_x <= this * speed profile (cornering and braking limits from the car parameters)
+    MPCC_SPEED_PROFILE_LAT = 0.8      # speed profile: cornering limit sqrt(this * mu g / |kappa|), capped at v_max
+    MPCC_SPEED_PROFILE_BRAKE = 0.8    # speed profile: backward braking pass at this * min(|a_min|, mu g)
+    MPCC_MAX_HEADING_ERROR = 1.57     # [rad] heading relative to the raceline (keeps the plan from turning around)
+    MPCC_MAX_SLIP_FRONT = 0.35        # [rad] front slip angle, either direction of travel
+    MPCC_MAX_SLIP_REAR = 0.25         # [rad] rear slip angle, either direction of travel
+    MPCC_MAX_REVERSE_SPEED = 1.0      # [m/s] reverse speed (backing out of a corner stays possible)
+    MPCC_SLACK_L1 = 1.0e4             # linear penalty on the slack of the soft constraints
+    MPCC_SLACK_L2 = 1.0e2             # quadratic penalty on the same
+    MPCC_QP_SOLVER = "osqp"           # CasADi conic plugin: "osqp", "highs", "qrqp", ...
+    MPCC_QP_OPTIONS = {"osqp": {"osqp": {"verbose": False, "eps_abs": 1e-5, "eps_rel": 1e-5, "max_iter": 20000,
+                                         "polish": True}, "warm_start_primal": True}}
+
     ## Visualization ##
     KEYBOARD_INPUT_ENABLE = False  # Allows for keyboard input during experiment. Causes silent crash on some computers
     RENDER_MODE = 'human_fast'    #selects rendering cadence only: None, 'human', or 'human_fast'

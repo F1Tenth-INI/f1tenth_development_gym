@@ -23,6 +23,10 @@ def initialize_planner(controller: str):
         from Control_Toolkit_ASF.Controllers.MPCAcados.mpc_acados_planner import SafeMPCPlanner
 
         planner = SafeMPCPlanner()
+    elif controller == "mpcc":
+        from Control_Toolkit_ASF.Controllers.MPCC.mpcc_planner import MPCCPlanner
+
+        planner = MPCCPlanner()
     elif controller == "ftg":
         from Control_Toolkit_ASF.Controllers.FollowTheGap import ftg_planner
 
