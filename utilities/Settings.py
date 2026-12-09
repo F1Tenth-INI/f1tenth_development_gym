@@ -251,9 +251,18 @@ class Settings():
     MPCC_WALL_MARGIN = 0.15           # [m] the plan keeps every car corner this far from the nearest map obstacle (soft)
     MPCC_CHECK_MARGIN = 0.05          # [m] safety certificate: corners at least this far from obstacles over plan and braking manoeuvre
     MPCC_MIN_FRICTION = 0.5           # the braking manoeuvre is simulated long enough to stop from v_max at this friction
-    MPCC_TAIL_BRAKE = 0.8             # braking manoeuvre: share of the strongest braking
-    MPCC_TAIL_K_HEADING = 1.0         # braking manoeuvre steering: heading feedback
-    MPCC_TAIL_K_LATERAL = 1.0         # braking manoeuvre steering: lateral-offset feedback (divided by |v_x| + 1)
+    MPCC_MANOEUVRES = [               # braking manoeuvres of the certificate: [mode, brake share, steering share(, start brake share, ramp time s)]
+        # the brake share ramps from the start share (default: the brake share) to the brake share over the ramp time
+        [0, 0.8, 0.0], [0, 0.95, 0.0],          # mode 0: steer along the raceline
+        [1, 0.8, 0.0], [1, 0.95, 0.0], [1, 1.0, 0.0],   # mode 1: hold the current heading (drive straight)
+        [2, 1.0, 0.0],                          # mode 2: constant steering (share of full lock, + left): locked straight
+        [2, 0.8, 0.5], [2, 0.8, -0.5], [2, 0.8, 1.0], [2, 0.8, -1.0],   # arcs away from a wall
+        [3, 0.8, 1.0], [3, 0.6, 1.5],           # mode 3: steer towards the side with more room (probe distance in m)
+        [0, 0.8, 0.0, 0.0, 1.0], [0, 0.8, 0.0, 0.2, 0.6],   # turn first, then brake
+        [3, 0.8, 1.5, 0.0, 1.0], [2, 0.8, 1.0, 0.0, 0.8], [2, 0.8, -1.0, 0.0, 0.8],
+        [2, 0.8, 0.5, 0.0, 0.8], [2, 0.8, -0.5, 0.0, 0.8]]
+    MPCC_TAIL_K_HEADING = 1.0         # raceline manoeuvre steering: heading feedback
+    MPCC_TAIL_K_LATERAL = 1.0         # raceline manoeuvre steering: lateral-offset feedback (divided by |v_x| + 1)
     # driving style of the plan (soft; not part of the safety certificate). None: off
     MPCC_MAX_ACCEL = 0.6              # forward acceleration of the plan limited to this share of mu g (full throttle in a corner spins the car)
     MPCC_SPEED_LIMIT_FACTOR = 0.9     # v_x <= this * speed profile (cornering and braking limits from the car parameters)

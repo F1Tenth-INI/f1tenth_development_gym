@@ -5,13 +5,14 @@ The whole control step is in ``MPCCPlanner.process_observation``.
 Two separate parts:
 
 Safety certificate (what a later RL residual would also be filtered by). A plan is safe if, followed
-by a fixed braking manoeuvre (brake with MPCC_TAIL_BRAKE of the strongest braking while steering
-along the raceline), every car corner stays at least MPCC_CHECK_MARGIN from the map's obstacles at
-every step and the car ends at standstill. This is checked on the car model before a command is
-applied. If the new plan is not safe, the previous plan shifted by one step (whose braking tail was
-already checked) is driven instead, and if that fails too, the braking manoeuvre itself. Nothing
-else is required: speed, acceleration, slip and heading are free as long as the braking
-manoeuvre afterwards keeps the car off the walls.
+by at least one of the braking manoeuvres in MPCC_MANOEUVRES (steer along the raceline, hold the
+heading, or a constant-steering arc, each with its own braking share), every car corner stays at least
+MPCC_CHECK_MARGIN from the map's obstacles at every step and the car ends at standstill. This is
+checked on the car model before a command is applied. If the new plan is not safe, the previous plan
+shifted by one step and extended with the manoeuvre that certified it is driven instead, and if that
+fails too, the first braking manoeuvre that is safe from the current state. Nothing else is required:
+speed, acceleration, slip and heading are free as long as some braking manoeuvre afterwards keeps the
+car off the walls.
 
 Driving (the MPCC's own plan, MPCC_HORIZON stages of TIMESTEP_CONTROL). One convex QP per
 linearization:
@@ -200,12 +201,25 @@ def linearize_errors(X, frames, track, corners, prm):
     return jax.vmap(f)(X, frames), jax.vmap(jax.jacfwd(f))(X, frames)
 
 
-def policy_input(x, idx, pol, prm):
-    """Braking manoeuvre: brake (or stop reversing) while steering along the raceline (Stanley-like:
-    curvature feed-forward minus heading and lateral-offset feedback). Returns the input and the
-    raceline index nearest to the car (searched forward from ``idx``)."""
+MODE_RACELINE, MODE_HOLD_HEADING, MODE_FIXED_STEER, MODE_GAP = 0, 1, 2, 3
+
+
+def manoeuvre_input(x, idx, psi0, t, pol, prm, man, sdf, meta):
+    """Input of a braking manoeuvre man = (mode, brake share, steering share, start brake share, ramp time)
+    at time t after its start. The brake share ramps linearly from the start share to the brake share over
+    the ramp time ("turn first, then brake": braking takes the tyre grip that turning needs):
+    - MODE_RACELINE: steer along the raceline (Stanley-like: curvature feed-forward minus heading and
+      lateral-offset feedback),
+    - MODE_HOLD_HEADING: steer to keep the heading the car had when the manoeuvre started (drive straight),
+    - MODE_FIXED_STEER: constant steering, the steering share of full lock (an arc; negative = right),
+    - MODE_GAP: steer towards the side with more room: map distances at two probes ahead of the car
+      (the steering share is the probe distance in m), 30 deg left and right of the heading.
+    Brake with the brake share of the strongest braking, proportionally near standstill so the car settles
+    (a reversing car is stopped). Also returns the raceline index nearest to the car (searched forward)."""
     xs, ys, tang, kap = pol
-    l_wb, steer_mult, steer_lo, steer_hi, brake_cmd, accel_cmd, k_head, k_lat = prm
+    l_wb, steer_mult, steer_lo, steer_hi, brake_full, accel_cmd, k_head, k_lat = prm
+    mode, steer_share = man[0], man[2]
+    brake_share = man[3] + (man[1] - man[3]) * jnp.clip(t / jnp.maximum(man[4], 1e-6), 0.0, 1.0)
     M = xs.shape[0]
     cand = (idx + jnp.arange(-5, 40)) % M
     d2 = (xs[cand] - x[0]) ** 2 + (ys[cand] - x[1]) ** 2
@@ -214,27 +228,41 @@ def policy_input(x, idx, pol, prm):
     mu = jnp.arctan2(jnp.sin(x[IX_PSI] - th), jnp.cos(x[IX_PSI] - th))
     n = -jnp.sin(th) * (x[0] - xs[i]) + jnp.cos(th) * (x[1] - ys[i])
     vx = x[IX_VX]
-    delta = jnp.arctan(l_wb * kap[i]) - k_head * mu - jnp.arctan(k_lat * n / (jnp.abs(vx) + 1.0))
+    d_race = jnp.arctan(l_wb * kap[i]) - k_head * mu - jnp.arctan(k_lat * n / (jnp.abs(vx) + 1.0))
+    dpsi = jnp.arctan2(jnp.sin(x[IX_PSI] - psi0), jnp.cos(x[IX_PSI] - psi0))
+    d_hold = -1.0 * dpsi - 0.2 * x[IX_R]
+    d_fix = steer_share * steer_hi * steer_mult
+    probe = jnp.abs(steer_share)
+    a_l, a_r = x[IX_PSI] + 0.52, x[IX_PSI] - 0.52
+    room_l = map_distance(x[0] + probe * jnp.cos(a_l), x[1] + probe * jnp.sin(a_l), sdf, meta)
+    room_r = map_distance(x[0] + probe * jnp.cos(a_r), x[1] + probe * jnp.sin(a_r), sdf, meta)
+    d_gap = 2.0 * (room_l - room_r) - 0.2 * x[IX_R]
+    delta = jnp.where(mode == MODE_RACELINE, d_race, jnp.where(mode == MODE_HOLD_HEADING, d_hold,
+                      jnp.where(mode == MODE_GAP, d_gap, d_fix)))
     steer = jnp.clip(delta / steer_mult, steer_lo, steer_hi)
-    # proportional near standstill so the car settles instead of oscillating around v = 0
-    accel = jnp.clip(-10.0 * vx, brake_cmd, accel_cmd)
+    accel = jnp.clip(-10.0 * vx, brake_share * brake_full, accel_cmd)
     return jnp.stack([steer, accel]), i
 
 
 @partial(jax.jit, static_argnames=("n_tail", "dt", "n_sub", "ode_model", "corners", "prm"))
-def certificate(X, idx0, pol, sdf, meta, car_params, n_tail, dt, n_sub, ode_model, corners, prm):
-    """Safety certificate of a plan: the plan followed by the braking manoeuvre. Returns the smallest
-    corner map distance over the plan's stages 1..N and the manoeuvre, the speed at the manoeuvre's
-    end, and the manoeuvre's first input (the input that extends a shifted plan)."""
-    def body(carry, _):
-        x, i = carry
-        u, i = policy_input(x, i, pol, prm)
-        x1 = step_model(x, u, car_params, dt, n_sub, ode_model)
-        return (x1, i), (x1, u)
-    _, (T, Ut) = jax.lax.scan(body, (X[-1], idx0), None, length=n_tail)
-    allx = jnp.concatenate([X[1:], T])
-    clear = jnp.min(jax.vmap(lambda x: corner_distances(x, dt, sdf, meta, corners))(allx))
-    return clear, jnp.hypot(T[-1, IX_VX], T[-1, IX_VY]), Ut[0]
+def certificate(X, idx0, mans, pol, sdf, meta, car_params, n_tail, dt, n_sub, ode_model, corners, prm):
+    """Safety certificate of a plan for every braking manoeuvre in ``mans``: the plan followed by the
+    manoeuvre. Per manoeuvre: smallest corner map distance over the plan's stages 1..N and the manoeuvre,
+    the speed at the manoeuvre's end, and the manoeuvre's inputs."""
+    psi0 = X[-1, IX_PSI]
+
+    def one(man):
+        def body(carry, k):
+            x, i = carry
+            u, i = manoeuvre_input(x, i, psi0, k * dt, pol, prm, man, sdf, meta)
+            x1 = step_model(x, u, car_params, dt, n_sub, ode_model)
+            return (x1, i), (x1, u)
+        _, (T, Ut) = jax.lax.scan(body, (X[-1], idx0), jnp.arange(n_tail, dtype=jnp.float32))
+        allx = jnp.concatenate([X[1:], T])
+        clear = jnp.min(jax.vmap(lambda x: corner_distances(x, dt, sdf, meta, corners))(allx))
+        return clear, jnp.hypot(T[-1, IX_VX], T[-1, IX_VY]), Ut
+
+    return jax.vmap(one)(mans)
 
 
 # --------------------------------------------------------------------------------- planner
@@ -267,13 +295,15 @@ class MPCCPlanner(template_planner):
         self.u_ub_plan = self.u_ub.copy()
         self.u_ub_plan[IU_ACCEL] = min(self.u_ub[IU_ACCEL],
                                        (Settings.MPCC_MAX_ACCEL * mu_g + rr) / veh.accel_multiplier)
-        # Braking manoeuvre: long enough to stop from v_max at the lowest friction expected.
-        decel = Settings.MPCC_TAIL_BRAKE * min(abs(veh.a_min), Settings.MPCC_MIN_FRICTION * veh.g)
+        # Braking manoeuvres (mode, brake share, steering share), tried in this order. Simulated long
+        # enough to stop from v_max at the lowest friction expected with 80 % braking.
+        mans = [list(m) + [m[1], 0.0][len(m) - 3:] if len(m) < 5 else list(m) for m in Settings.MPCC_MANOEUVRES]
+        self.mans = jnp.asarray(np.asarray(mans, dtype=np.float32))
+        decel = 0.8 * min(abs(veh.a_min), Settings.MPCC_MIN_FRICTION * veh.g)
         self.n_tail = math.ceil((veh.v_max / decel * 1.3 + 0.5) / self.dt)
         self.tail_prm = (float(veh.lf + veh.lr), float(veh.steering_multiplier), float(self.u_lb[0]),
-                         float(self.u_ub[0]), float(Settings.MPCC_TAIL_BRAKE * self.u_lb[1]),
-                         float(0.5 * self.u_ub[1]), float(Settings.MPCC_TAIL_K_HEADING),
-                         float(Settings.MPCC_TAIL_K_LATERAL))
+                         float(self.u_ub[0]), float(self.u_lb[1]), float(0.5 * self.u_ub[1]),
+                         float(Settings.MPCC_TAIL_K_HEADING), float(Settings.MPCC_TAIL_K_LATERAL))
         big = 10.0
         self.err_prm = (self.dt, float(veh.lf), float(veh.lr),
                         big if Settings.MPCC_MAX_SLIP_FRONT is None else float(np.tan(Settings.MPCC_MAX_SLIP_FRONT)),
@@ -479,29 +509,30 @@ class MPCCPlanner(template_planner):
         return U
 
     def emergency_inputs(self, x0: np.ndarray) -> np.ndarray:
-        """The braking manoeuvre from now (its first N inputs)."""
-        idx0 = self.nearest_index(x0)
-        X = np.empty((self.N + 1, NX))
-        U = np.empty((self.N, NU))
-        X[0] = x0
-        for k in range(self.N):
-            u, idx0 = policy_input(jnp.asarray(X[k], jnp.float32), idx0, self.pol_jax, self.tail_prm)
-            U[k] = np.asarray(u)
-            X[k + 1] = self.model_rollout(X[k], U[k:k + 1])[-1]
-        return U
+        """A braking manoeuvre from now (its first N inputs): the first one that is safe from x0, else the
+        one that keeps the most distance."""
+        self.check(x0[None])
+        return self.last_cert["inputs"][:self.N]
 
     def nearest_index(self, x: np.ndarray) -> int:
         s, _, _ = self.track.project(x[None, :2], x[None, IX_PSI], self.s_hint, window_ahead=3.0)
         return int(np.searchsorted(self.track.s, s[0], side="right") - 1) % self.track.n_points
 
     def check(self, X: np.ndarray):
-        """Safety certificate of a plan (see ``certificate``)."""
-        clear, v_end, nxt = certificate(
-            jnp.asarray(X, jnp.float32), self.nearest_index(X[-1]), self.pol_jax, self.track_jax[6],
+        """Safety certificate of a plan: safe if the plan followed by any of the braking manoeuvres keeps
+        the corners MPCC_CHECK_MARGIN from the obstacles and stops. Returns (safe, clearance, first input of
+        the certifying manoeuvre); the certifying manoeuvre is the first safe one in MPCC_MANOEUVRES, or the
+        one with the most clearance if none is safe. Per-manoeuvre results are kept in ``last_cert``."""
+        clear, v_end, U_t = certificate(
+            jnp.asarray(X, jnp.float32), self.nearest_index(X[-1]), self.mans, self.pol_jax, self.track_jax[6],
             self.track_jax[7], self.car_params, self.n_tail, self.dt, self.n_sub, self.ode_model,
             self.corners, self.tail_prm)
-        clear, v_end = float(clear), float(v_end)
-        return clear >= Settings.MPCC_CHECK_MARGIN and v_end <= STOP_SPEED, clear, np.asarray(nxt, dtype=np.float64)
+        clear, v_end = np.asarray(clear, dtype=np.float64), np.asarray(v_end, dtype=np.float64)
+        ok = (clear >= Settings.MPCC_CHECK_MARGIN) & (v_end <= STOP_SPEED)
+        k = int(np.argmax(ok)) if ok.any() else int(np.argmax(clear))
+        U_t = np.asarray(U_t[k], dtype=np.float64)
+        self.last_cert = {"ok": ok, "clear": clear, "v_end": v_end, "chosen": k, "inputs": U_t}
+        return bool(ok[k]), float(clear[k]), U_t[0]
 
     def raceline_frames(self, X: np.ndarray) -> np.ndarray:
         """(s_bar, n_bar, kappa) of every planned position; s_bar continuous along the plan.
