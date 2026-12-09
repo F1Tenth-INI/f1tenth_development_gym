@@ -88,6 +88,11 @@ if __name__ == "__main__":
             [*base, "--CONTROLLER", "rpgd-lite-jax", "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0", "--CONTROL_DELAY", "0.08"],
         ),
         (
+            # C++ module (Control_Toolkit_ASF/Controllers/MPPICpp) is compiled on start, needs nanobind + cmake
+            "rpgd-cpp",
+            [*base, "--CONTROLLER", "rpgd-cpp", "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0", "--CONTROL_DELAY", "0.08"],
+        ),
+        (
             "mpc-acados",
             [*base, "--CONTROLLER", "mpc-acados", "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0", "--CONTROL_DELAY", "0.08"],
         ),
