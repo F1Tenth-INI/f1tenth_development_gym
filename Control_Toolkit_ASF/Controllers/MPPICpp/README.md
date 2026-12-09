@@ -86,6 +86,33 @@ On an 8-core/16-thread i9 (macOS): the optimization takes ~1.1 ms in C++ vs ~14 
 In the sim (RCA1, `--CONTROL_DELAY 0.08`, 1500 steps from random starts) both drive ~22-23 s laps and both
 sometimes hit a wall: rpgd-cpp in 4 of 12 runs, rpgd-lite-jax in 3 of 12. That is RPGD Lite itself, not the port.
 
+### Smoothness (differs from rpgd-lite-jax)
+
+Measured as the mean change of the steering command per 40 ms step (RCA1, 1500 steps), rpgd-lite-jax and the
+plain port jitter by ~0.07-0.08 rad (mppi-cpp ~0.12 rad, with the steering range +-0.4 rad). Two changes:
+
+- `angular_smoothness` 3000 instead of 1 (`translational_smoothness` 0.2 instead of 0.01). The cost is
+  `w * sum((d steer)^2)` over the horizon: steering changes of a few 0.01 rad square to ~1e-3, so the term is worth
+  ~0.1 w against plan costs in the hundreds to thousands. It starts to matter around w = 100.
+- `fix_sent_controls=True`: the first `delay_steps` controls of each plan (`CONTROL_DELAY / 0.04`) are the
+  controls already sent and still in the delay, not free variables. The plan then starts where the car really is,
+  and the smoothness cost also covers the jump from the last sent control. The elites are shifted by 1 step per
+  control step (`shift_steps`, rpgd-lite-jax: 2).
+
+| | steering jitter | flying lap | crashes (6 random starts) |
+|---|---|---|---|
+| port as rpgd-lite-jax, `angular_smoothness` 1 | ~0.07 rad | ~21.4 s | 4 of 12 runs (JAX: 3 of 12) |
+| `angular_smoothness` 1000 | 0.029 | 21.4 s | 0 |
+| + `fix_sent_controls`, shift 1 | 0.015 | 21.1 s | 1 |
+| + `angular_smoothness` 3000 (default) | 0.011 | 21.4 s | 0 |
+
+10000 with the fix is smoother still (0.008) but tracks the raceline worse (up to ~1 m off, ~0.4 s slower per lap).
+`RPGDCppPlanner(fix_sent_controls=False, shift_steps=2)` with the JAX weights gives rpgd-lite-jax's behaviour.
+
+mppi-cpp does not take this weight well: its sampling noise is independent per step (white), so with
+`angular_smoothness` >= 100 every noisy sample costs more than the unperturbed previous plan, the plan stops
+changing and the car does not complete a lap. Smoothing MPPI needs correlated (smooth) sampling noise first.
+
 Not ported: the residual car model (`MODEL_TYPE = 'residual'`, off by default) and the 4-substep rendering of the best
 plan's trajectory (rpgd-cpp draws the 1-substep trajectory that the cost uses).
 

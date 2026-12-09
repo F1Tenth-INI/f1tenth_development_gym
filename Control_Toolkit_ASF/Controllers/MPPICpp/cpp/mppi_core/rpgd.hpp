@@ -16,6 +16,9 @@ struct RpgdConfig {
     int horizon = 40;
     int intermediate_steps = 1;
     int gradient_steps = 10;
+    // The first fixed_steps controls of each plan are not optimized: the controls already sent but not applied yet
+    // (control delay). The caller sets them, so the cost (incl. smoothness) sees the real start of the plan.
+    int fixed_steps = 0;
     int max_waypoints = 64;
     float dt = 0.04f;
     float learning_rate = 0.01f;
@@ -77,7 +80,8 @@ inline float cost_and_grad(const SequenceArgs& a, const float* q, float* grad, G
     return cost.v;
 }
 
-// gradient_steps Adam steps on plan q (horizon, NU) with moments m, v (same shape), all updated in place.
+// gradient_steps Adam steps on plan q (horizon, NU) with moments m, v (same shape), all updated in place, except
+// the first fixed_steps controls.
 // adam_step: steps done before (the bias correction continues from it, as in the JAX planner). grad: scratch
 // (horizon, NU). Returns the cost of the final plan and writes its states to trajectory (horizon, NX) if not null.
 inline float rpgd_optimize_plan(const SequenceArgs& a, const RpgdConfig& c, int adam_step, float* q, float* m,
@@ -89,7 +93,7 @@ inline float rpgd_optimize_plan(const SequenceArgs& a, const RpgdConfig& c, int 
         cost_and_grad(a, q, grad, ws);
         const float t = float(adam_step + k + 1);
         const float bias1 = 1.f - std::pow(b1, t), bias2 = 1.f - std::pow(b2, t);
-        for (int j = 0; j < n; ++j) {
+        for (int j = c.fixed_steps * NU; j < n; ++j) {
             const float g = clip(grad[j], -c.grad_clip, c.grad_clip);
             m[j] = b1 * m[j] + one_minus_b1 * g;
             v[j] = b2 * v[j] + one_minus_b2 * (g * g);

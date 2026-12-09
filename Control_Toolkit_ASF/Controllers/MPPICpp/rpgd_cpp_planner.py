@@ -20,7 +20,7 @@ from utilities.waypoint_utils import WaypointUtils
 
 T_CONTROL = 0.04  # as rpgd_jax_planner.T_CONTROL
 
-# Same weights as rpgd_jax_planner.DEFAULT_COST_WEIGHTS (see there for comments). temperature is MPPI only.
+# rpgd_jax_planner.DEFAULT_COST_WEIGHTS (see there for comments), except the smoothness weights. temperature is MPPI only.
 DEFAULT_COST_WEIGHTS = {
     'lateral': 5.0,
     'heading': 0.0,
@@ -35,8 +35,8 @@ DEFAULT_COST_WEIGHTS = {
     'crash_margin': 0.15,
     'angular_control': 0.1,
     'translational_control': 0.01,
-    'angular_smoothness': 1.0,
-    'translational_smoothness': 0.01,
+    'angular_smoothness': 3000.0,  # rpgd-lite-jax: 1.0. Needs ~1e3 to matter, see README (Smoothness)
+    'translational_smoothness': 0.2,  # rpgd-lite-jax: 0.01
     'terminal_lateral': 25.0,
     'terminal_heading': 5.0,
     'terminal_speed': 1000.0,
@@ -62,8 +62,12 @@ def load_cpu_module():
 
 class RPGDCppPlanner(template_planner):
 
-    def __init__(self, horizon=40, batch_size=8, gradient_steps=10, elite_size=4, control_smoothing_alpha=1.0,
-                 quiet=False, n_threads=None, seed=0):
+    def __init__(self, horizon=40, batch_size=8, gradient_steps=20, elite_size=4, control_smoothing_alpha=1.0,
+                 quiet=False, n_threads=None, seed=0, fix_sent_controls=True, shift_steps=1):
+        """fix_sent_controls: the first delay_steps controls of every plan are the controls already sent (still in
+        the control delay) and are not optimized, so the plan starts where the car really is and the smoothness cost
+        also penalizes the jump from the last sent control. False: all controls are optimized (as rpgd-lite-jax).
+        shift_steps: steps the elite plans are shifted per control step (one control step passed; rpgd-lite-jax: 2)."""
         module = load_cpu_module()
         super().__init__()
 
@@ -87,6 +91,10 @@ class RPGDCppPlanner(template_planner):
         self.elite_size = min(int(elite_size), self.batch_size)
         self.gradient_steps = int(gradient_steps)
         self.resampling_freq = 5
+        self.shift_steps = int(shift_steps)
+        self.fix_sent_controls = bool(fix_sent_controls)
+        self.delay_steps = int(Settings.CONTROL_DELAY / self.dt)  # index of the control applied next, as in JAX
+        self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)  # sent, not applied yet (oldest first)
         self.control_smoothing_alpha = float(control_smoothing_alpha)
         self.last_executed_angular = 0.0
         self.last_executed_translational = 0.0
@@ -111,7 +119,8 @@ class RPGDCppPlanner(template_planner):
         n = n_threads if n_threads is not None else getattr(Settings, 'MPPI_CPP_THREADS', None)
         self.rpgd = module.RPGD(
             n_threads=int(n) if n else 0, batch_size=self.batch_size, horizon=self.horizon, intermediate_steps=1,
-            gradient_steps=self.gradient_steps, max_waypoints=max(int(Settings.LOOK_AHEAD_STEPS), 1),
+            gradient_steps=self.gradient_steps,
+            fixed_steps=self.delay_steps if self.fix_sent_controls else 0, max_waypoints=max(int(Settings.LOOK_AHEAD_STEPS), 1),
             dt=float(self.dt), learning_rate=0.01, grad_clip=5.0, control_min=CONTROL_MIN, control_max=CONTROL_MAX,
             motor_pid=bool(Settings.MOTOR_PID_IN_CAR_MODEL), car_params=car_params,
             cost_weights=self._weights_array(), wall_distance=wall_distance, wall_meta=wall_meta, corners=corners,
@@ -128,6 +137,15 @@ class RPGDCppPlanner(template_planner):
     def set_cost_weights(self, **weights):
         self.cost_weights.update(weights)
         self.rpgd.set_cost_weights(self._weights_array())
+
+    def reset(self):
+        super().reset()
+        self.elite_plans = None
+        self.iteration_count = 0
+        self.adam_m = self.adam_v = None
+        self.adam_step = 0
+        self.last_executed_angular = self.last_executed_translational = 0.0
+        self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)
 
     def optimize(self, state, waypoints, Q_batch):
         """Gradient steps on Q_batch (batch, horizon, 2) with the current Adam state (rpgd_process_observation_jax).
@@ -152,6 +170,8 @@ class RPGDCppPlanner(template_planner):
         else:
             Q_batch = self._time_shift_and_expand_elite_sequences()
             self._update_adam_states_for_time_shift()
+        if self.fix_sent_controls and self.delay_steps > 0:
+            Q_batch[:, :self.delay_steps] = self.sent_controls
 
         # Step 2: gradient optimization (C++)
         Q_batch, total_cost_batch = self.optimize(s, waypoints, Q_batch)
@@ -172,13 +192,15 @@ class RPGDCppPlanner(template_planner):
             optimal_trajectory=np.expand_dims(self.optimal_trajectory, axis=0),
         )
 
-        execute_control_index = int(Settings.CONTROL_DELAY / self.dt)
-        raw_angular, raw_translational = Q_sequence[execute_control_index]
+        raw_angular, raw_translational = Q_sequence[self.delay_steps]
         a = self.control_smoothing_alpha
         self.angular_control = a * float(raw_angular) + (1 - a) * self.last_executed_angular
         self.translational_control = a * float(raw_translational) + (1 - a) * self.last_executed_translational
         self.last_executed_angular = self.angular_control
         self.last_executed_translational = self.translational_control
+        if self.delay_steps > 0:
+            executed = np.array([[self.angular_control, self.translational_control]], dtype=np.float32)
+            self.sent_controls = np.concatenate([self.sent_controls[1:], executed], axis=0)
 
         self.control_index += 1
         self.iteration_count += 1
@@ -206,7 +228,7 @@ class RPGDCppPlanner(template_planner):
         return np.concatenate([self.elite_plans, new_sequences], axis=0)
 
     def _time_shift_and_expand_elite_sequences(self):
-        shift_steps = 2
+        shift_steps = self.shift_steps
         shifted_elite = np.roll(self.elite_plans, shift=-shift_steps, axis=1)
         noise = self.rng.standard_normal((self.elite_size, shift_steps, 2)) * 0.1
         last_controls = np.repeat(self.elite_plans[:, -1:, :], shift_steps, axis=1)

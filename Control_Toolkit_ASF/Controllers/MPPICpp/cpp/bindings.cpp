@@ -131,7 +131,7 @@ NB_MODULE(MPPI_MODULE, m) {
         .def(
             "__init__",
             [](mppi::RPGDCpu* self, int n_threads, int batch_size, int horizon, int intermediate_steps,
-               int gradient_steps, int max_waypoints, float dt, float learning_rate, float grad_clip,
+               int gradient_steps, int fixed_steps, int max_waypoints, float dt, float learning_rate, float grad_clip,
                Array control_min, Array control_max, bool motor_pid, Array car_params, Array cost_weights,
                Array wall_distance, Array wall_meta, Array corners, bool high_priority) {
                 mppi::RpgdConfig c;
@@ -139,6 +139,7 @@ NB_MODULE(MPPI_MODULE, m) {
                 c.horizon = horizon;
                 c.intermediate_steps = intermediate_steps;
                 c.gradient_steps = gradient_steps;
+                c.fixed_steps = fixed_steps;
                 c.max_waypoints = max_waypoints;
                 c.dt = dt;
                 c.learning_rate = learning_rate;
@@ -167,7 +168,7 @@ NB_MODULE(MPPI_MODULE, m) {
                                          int(wall_distance.shape(1)), wall_meta.data(), corner_array, high_priority);
             },
             "n_threads"_a, "batch_size"_a, "horizon"_a, "intermediate_steps"_a, "gradient_steps"_a,
-            "max_waypoints"_a, "dt"_a, "learning_rate"_a, "grad_clip"_a, "control_min"_a, "control_max"_a,
+            "fixed_steps"_a, "max_waypoints"_a, "dt"_a, "learning_rate"_a, "grad_clip"_a, "control_min"_a, "control_max"_a,
             "motor_pid"_a, "car_params"_a, "cost_weights"_a, "wall_distance"_a, "wall_meta"_a, "corners"_a,
             "high_priority"_a = true)
         .def(

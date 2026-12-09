@@ -12,7 +12,8 @@ RPGDCpu::RPGDCpu(int n_threads, const RpgdConfig& config, const CarParams& car_p
     : config_(config), car_params_(car_params), weights_(weights),
       pool_(std::min(resolve_threads(n_threads), std::max(config.batch_size, 1)), high_priority) {
     const int B = config_.batch_size, H = config_.horizon;
-    if (B < 1 || H < 2 || config_.intermediate_steps < 1 || config_.gradient_steps < 0)
+    if (B < 1 || H < 2 || config_.intermediate_steps < 1 || config_.gradient_steps < 0 || config_.fixed_steps < 0
+        || config_.fixed_steps >= H)
         throw std::invalid_argument("RPGDCpu: bad config");
 
     wall_distance_.assign(wall_distance, wall_distance + size_t(wall_height) * wall_width);
