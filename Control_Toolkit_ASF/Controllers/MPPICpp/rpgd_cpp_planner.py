@@ -62,7 +62,7 @@ def load_cpu_module():
 
 class RPGDCppPlanner(template_planner):
 
-    def __init__(self, horizon=40, batch_size=8, gradient_steps=20, elite_size=4, control_smoothing_alpha=1.0,
+    def __init__(self, horizon=40, batch_size=8, gradient_steps=10, elite_size=4, control_smoothing_alpha=1.0,
                  quiet=False, n_threads=None, seed=0, fix_sent_controls=True, shift_steps=1):
         """fix_sent_controls: the first delay_steps controls of every plan are the controls already sent (still in
         the control delay) and are not optimized, so the plan starts where the car really is and the smoothness cost
