@@ -34,7 +34,7 @@ DEFAULT_COST_WEIGHTS = {
     'crash': 1000.0,
     'crash_margin': 0.15,
     'angular_control': 0.1,
-    'translational_control': 0.01,
+    'translational_control': 3.0,
     'angular_smoothness': 3000.0,  # rpgd-lite-jax: 1.0. Needs ~1e3 to matter, see README (Smoothness)
     'translational_smoothness': 0.2,  # rpgd-lite-jax: 0.01
     'terminal_lateral': 25.0,
