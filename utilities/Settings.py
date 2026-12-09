@@ -17,7 +17,7 @@ class Settings():
     BLANK_MAP = False  # If True, skip setting map for all sensors (no borders, no scans, no crashes possible)
 
     # Controller Settings
-    CONTROLLER = 'rpgd-lite-jax' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'mppi-cpp', 'rpgd-cpp', 'example'
+    CONTROLLER = 'mppi-cpp' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'mppi-cpp', 'rpgd-cpp', 'example'
     # mppi-cpp (C++ MPPI Lite, build with Control_Toolkit_ASF/Controllers/MPPICpp/build.sh)
     MPPI_CPP_BACKEND = None  # 'cpu' (C++ threads), 'sycl' (Intel GPU) or None: sycl if built and loadable, else cpu
     MPPI_CPP_THREADS = None  # cpu backend and rpgd-cpp: number of threads, None = hardware threads minus 2 (minus 1 below 8)

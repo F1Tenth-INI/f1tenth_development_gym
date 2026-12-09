@@ -64,6 +64,39 @@ def normalize_state_yaw(state: np.ndarray) -> np.ndarray:
     state[POSE_THETA_SIN_IDX] = np.sin(yaw)
     return state
 
+class SlidingHistory:
+    """Fixed-length history, oldest row first, without np.roll's full copy on every push.
+
+    Rows live in a buffer twice the history length; ``view`` is the contiguous window
+    ending at the newest row. When the window reaches the end of the buffer it is copied
+    back to the front, once every ``length`` pushes. ``view`` is a plain numpy array
+    (so ``h[-1]``, ``h[-2]`` and ``h[::4]`` work), valid until the next ``push``.
+    """
+
+    def __init__(self, length: int, width: int):
+        self.length = length
+        self._buf = np.zeros((2 * length, width))
+        self._end = length
+
+    @property
+    def view(self) -> np.ndarray:
+        return self._buf[self._end - self.length:self._end]
+
+    def reset(self, last_row=None) -> None:
+        self._buf.fill(0.0)
+        self._end = self.length
+        if last_row is not None:
+            self._buf[self._end - 1] = last_row
+
+    def push(self, row) -> None:
+        if self._end == len(self._buf):
+            keep = self.length - 1
+            self._buf[:keep] = self._buf[self._end - keep:self._end]
+            self._end = keep
+        self._buf[self._end] = row
+        self._end += 1
+
+
 class RaceCar(object):
     """
     Base level race car class, handles the physics and laser scan of a single vehicle
@@ -133,14 +166,10 @@ class RaceCar(object):
             self.step_dynamics_core = self.car_model.step_dynamics_core # step dynamics without constratins an PID
 
         if self.ode_implementation == 'jax_pacejka':
-            import jax.numpy as jnp
             self.step_dynamics = car_dynamics_pacejka_jax_from_settings
-            u = np.array([0, 0])
+            u = np.zeros(2)  # float, so the warm-up compiles the same signature as update_pose
 
-            jax_state = jnp.array(self.state)
-            jax_u = jnp.array(u)
-            jax_params = jnp.array(self.car_params_array)
-            new_state = self.step_dynamics(jax_state, jax_u, jax_params, self.time_step, intermediate_steps=1)
+            new_state = self.step_dynamics(self.state, u, self.car_params_jax, self.time_step, intermediate_steps=1)
             self.state = normalize_state_yaw(np.array(new_state, dtype=np.float64))
             
         if self.ode_implementation == 'residual':
@@ -163,9 +192,17 @@ class RaceCar(object):
         # collision identifier
         self.in_collision = False
 
-        # state and control history (circular buffers of length 40)
-        self.state_history = np.zeros((40, NUMBER_OF_STATES))
-        self.control_history = np.zeros((40, 2))
+        # state and control history (last 40 physics steps, oldest first)
+        self._state_history = SlidingHistory(40, NUMBER_OF_STATES)
+        self._control_history = SlidingHistory(40, 2)
+
+    @property
+    def state_history(self) -> np.ndarray:
+        return self._state_history.view
+
+    @property
+    def control_history(self) -> np.ndarray:
+        return self._control_history.view
 
     def update_params(self, params):
         """
@@ -185,6 +222,9 @@ class RaceCar(object):
         car_params = VehicleParameters(self.car_parameter_file)
         self.params = car_params.to_dict()
         self.car_params_array = car_params.to_np_array()
+        if Settings.SIM_ODE_IMPLEMENTATION == 'jax_pacejka':
+            import jax.numpy as jnp
+            self.car_params_jax = jnp.asarray(self.car_params_array)  # constant until params are reloaded
     
     def reset(self, initial_state):
         """
@@ -211,11 +251,9 @@ class RaceCar(object):
         
         self.steer_buffer = np.empty((0, ))
         
-        # reset state and control history
-        self.state_history = np.zeros((40, NUMBER_OF_STATES))
-        self.control_history = np.zeros((40, 2))
-        # Initialize with current state
-        self.state_history[-1] = self.state.copy()
+        # reset state and control history, initialized with the current state
+        self._state_history.reset(last_row=self.state)
+        self._control_history.reset()
 
     def update_pose(self, desired_steering_angle, desired_speed):
         """
@@ -259,14 +297,12 @@ class RaceCar(object):
 
         
         elif self.ode_implementation == 'jax_pacejka':
-            import jax.numpy as jnp
             u = np.array([desired_steering_angle, desired_speed])
             applied_control = u
-            jax_state = jnp.array(self.state)
-            jax_u = jnp.array(u)
-            jax_params = jnp.array(self.car_params_array)
+            # Pass numpy straight into the jitted function: explicit jnp.array()
+            # conversions cost ~10x more than the dynamics call itself.
             new_state = self.step_dynamics(
-                jax_state, jax_u, jax_params, self.time_step, intermediate_steps=1)
+                self.state, u, self.car_params_jax, self.time_step, intermediate_steps=1)
             new_state_np = np.array(new_state, dtype=np.float64)
             if np.all(np.isfinite(new_state_np)):
                 self.state = normalize_state_yaw(new_state_np)
@@ -301,12 +337,9 @@ class RaceCar(object):
                 self.state[LINEAR_VEL_X_IDX], -speed_limit, speed_limit
             )
 
-        # Update state and control history (circular buffer)
-        self.state_history = np.roll(self.state_history, -1, axis=0)
-        self.state_history[-1] = self.state.copy()
-
-        self.control_history = np.roll(self.control_history, -1, axis=0)
-        self.control_history[-1] = applied_control
+        # Update state and control history
+        self._state_history.push(self.state)
+        self._control_history.push(applied_control)
 
 class Simulator(object):
     """

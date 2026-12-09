@@ -76,6 +76,12 @@ class RacingSimulation:
 
         self.step_end_time = 0
 
+        # Simulated sensor readings depend only on the physics state. The world changes only
+        # in physics substeps and resets, so the readings built for on_step_end are reused by
+        # the next control step instead of being simulated a second time.
+        self._world_version = 0
+        self._sensor_cache = {}
+
         
         self.renderer = None
         self.renderer_backend = None
@@ -259,6 +265,7 @@ class RacingSimulation:
         initial_states = self.get_initial_states()
 
         self.sim_obs = self.world_sim.reset(initial_states=initial_states)
+        self._world_version += 1
         self.lidar_simulator.reset_rng(seed=12345)
         self._reset_all_drivers()
 
@@ -306,15 +313,23 @@ class RacingSimulation:
         prev_state = agent.state_history[-2]
         control = agent.control_history[-1]
 
-        # Simulate sensors from physics state history (not noisy car_state).
-        imu = IMUSimulator.from_states(state, prev_state, Settings.TIMESTEP_SIM, self.env_car_parameters)
-        motor_sensors = MotorSensorSimulator.from_states(
-            state, prev_state, control, self.env_car_parameters, dt=Settings.TIMESTEP_SIM
-        )
-        simulate_lidar = (
-            driver_index == self.world_sim.ego_idx or Settings.OPPONENTS_SIMULATE_LIDAR
-        )
-        scans = self.lidar_simulator.from_env_state(driver_index, env_state, simulate=simulate_lidar)
+        cached = self._sensor_cache.get(driver_index)
+        if cached is not None and cached[0] == self._world_version:
+            _, imu, motor_sensors, scans = cached
+            imu, motor_sensors, scans = dict(imu), dict(motor_sensors), scans.copy()
+        else:
+            # Simulate sensors from physics state history (not noisy car_state).
+            imu = IMUSimulator.from_states(state, prev_state, Settings.TIMESTEP_SIM, self.env_car_parameters)
+            motor_sensors = MotorSensorSimulator.from_states(
+                state, prev_state, control, self.env_car_parameters, dt=Settings.TIMESTEP_SIM
+            )
+            simulate_lidar = (
+                driver_index == self.world_sim.ego_idx or Settings.OPPONENTS_SIMULATE_LIDAR
+            )
+            scans = self.lidar_simulator.from_env_state(driver_index, env_state, simulate=simulate_lidar)
+            self._sensor_cache[driver_index] = (
+                self._world_version, dict(imu), dict(motor_sensors), scans.copy()
+            )
 
         collision = bool(agent.in_collision) or bool(self.sim_obs['collisions'][driver_index])
         terminated = self.sim_obs['terminated']
@@ -371,6 +386,7 @@ class RacingSimulation:
             self.control_delay_buffer.append(agent_controls)
             agent_controls_execute = self.control_delay_buffer.popleft()
             self.sim_obs = self.world_sim.step(np.array(agent_controls_execute))
+            self._world_version += 1
             self.sim_time += Settings.TIMESTEP_SIM
             self.episode_index += 1
 
@@ -482,6 +498,7 @@ class RacingSimulation:
         
         # Reset simulator to respawn state
         self.sim_obs = self.world_sim.reset(initial_states=np.array(respawn_states))
+        self._world_version += 1
         
         # Reset drivers
         for i in range(self.number_of_drivers):
