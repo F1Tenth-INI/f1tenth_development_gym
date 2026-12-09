@@ -17,7 +17,13 @@ class Settings():
     BLANK_MAP = False  # If True, skip setting map for all sensors (no borders, no scans, no crashes possible)
 
     # Controller Settings
-    CONTROLLER = 'rpgd-lite-jax' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'example'
+    CONTROLLER = 'rpgd-lite-jax' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'mppi-cpp', 'rpgd-cpp', 'example'
+    # mppi-cpp (C++ MPPI Lite, build with Control_Toolkit_ASF/Controllers/MPPICpp/build.sh)
+    MPPI_CPP_BACKEND = None  # 'cpu' (C++ threads), 'sycl' (Intel GPU) or None: sycl if built and loadable, else cpu
+    MPPI_CPP_THREADS = None  # cpu backend and rpgd-cpp: number of threads, None = hardware threads minus 2 (minus 1 below 8)
+    MPPI_CPP_DEVICE = None  # sycl backend: 'gpu', 'cpu' or None (SYCL default device, prefers a GPU)
+    MPPI_CPP_AUTO_BUILD = True  # mppi-cpp / rpgd-cpp: compile the C++ module on start if missing or older than its sources
+    MPPI_CPP_HIGH_PRIORITY = True  # cpu backend and rpgd-cpp: raise the planner threads' priority (macOS: QoS user-interactive; Linux: nice -10, needs root/CAP_SYS_NICE)
     MOTOR_PID_IN_CAR_MODEL = False  # If True: control[1] is desired speed and PI is used. If False: control[1] is direct acceleration.
 
     TIMESTEP_CONTROL = 0.04    # Multiple of 0.01; how often to recalculate control input
