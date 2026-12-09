@@ -98,6 +98,8 @@ class CarSystem:
 
         self._init_timing_and_control_state()
         self._init_observation_state()
+        # The simulator switches this off while nothing is being rendered.
+        self.render_enabled = Settings.RENDER_MODE is not None or Settings.ROS_BRIDGE
         self._init_waypoints_and_rendering()
         self._init_race_utilities()
         self._init_planner(controller)
@@ -625,8 +627,8 @@ class CarSystem:
         )
 
         # Render bookkeeping (polynomial fits, labels, scene sync) is only consumed by a
-        # renderer or the ROS/RViz bridge; skip it in headless simulation.
-        if self.render_utils is not None and (Settings.RENDER_MODE is not None or Settings.ROS_BRIDGE):
+        # renderer or the ROS/RViz bridge; skip it headless or while the web view is paused.
+        if self.render_utils is not None and self.render_enabled:
             self.update_render_utils()
 
         if self.planner is not None and hasattr(self.planner, "on_step_end"):

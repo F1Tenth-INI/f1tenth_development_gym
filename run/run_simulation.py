@@ -571,10 +571,20 @@ class RacingSimulation:
                 driver.history_forger.update_state_history(self.world_sim.agents[index].state)
 
     
+    def _rendering_active(self):
+        """False without a renderer, or while the web view is paused / no browser is connected."""
+        if self.renderer is None:
+            return False
+        if self.renderer_backend == "web":
+            return self.renderer.has_active_viewer()
+        return True
+
     def on_step_end(self):
         post_step_env = self._build_env_state_snapshot()
+        render_enabled = self._rendering_active()
         for i in range(self.number_of_drivers):
             driver : CarSystem = self.drivers[i]
+            driver.render_enabled = render_enabled
             driver.on_step_end(self.build_driver_observation(i, env_state=post_step_env))
         
     
@@ -587,6 +597,8 @@ class RacingSimulation:
         return render_obs
 
     def render_env(self):
+        if not self._rendering_active():
+            return
         if Settings.RENDER_MODE == "human":
             time.sleep(0.001)
             
