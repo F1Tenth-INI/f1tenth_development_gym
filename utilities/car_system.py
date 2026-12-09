@@ -553,7 +553,17 @@ class CarSystem:
     def process_observation(self, driver_observation):
         self._lap_finished = False
         self.env_state = driver_observation.get("env_state")
-        self._ingest_driver_observation(driver_observation)
+        prev = self.driver_observation
+        if (
+            prev is not None
+            and prev.get("env", {}).get("time") == driver_observation.get("env", {}).get("time")
+            and np.array_equal(prev["car_state"], driver_observation["car_state"])
+        ):
+            # on_step_end already ingested this exact state; don't recompute (and don't
+            # advance the stateful Frenet s integration a second time).
+            self.driver_observation = driver_observation
+        else:
+            self._ingest_driver_observation(driver_observation)
         if not self.car_state_history:
             self._append_car_state_history()
 
@@ -614,7 +624,9 @@ class CarSystem:
             }
         )
 
-        if self.render_utils is not None:
+        # Render bookkeeping (polynomial fits, labels, scene sync) is only consumed by a
+        # renderer or the ROS/RViz bridge; skip it in headless simulation.
+        if self.render_utils is not None and (Settings.RENDER_MODE is not None or Settings.ROS_BRIDGE):
             self.update_render_utils()
 
         if self.planner is not None and hasattr(self.planner, "on_step_end"):
