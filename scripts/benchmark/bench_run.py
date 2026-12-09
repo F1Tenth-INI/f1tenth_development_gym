@@ -34,7 +34,8 @@ if "XLA_FLAGS" not in os.environ:
         "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1 inter_op_parallelism_threads=1"
     )
 
-CONTROLLERS = {"hw": "HirarchicalPlanner", "mppi": "mppi-lite-jax", "rpgd": "rpgd-lite-jax", "acados": "mpc-acados", "mpcc": "mpcc"}
+CONTROLLERS = {"hw": "HirarchicalPlanner", "mppi": "mppi-lite-jax", "rpgd": "rpgd-lite-jax", "acados": "mpc-acados", "mpcc": "mpcc", "pp": "pp",
+               "stanley": "stanley", "ftg": "ftg"}
 
 
 def parse_args():
@@ -313,6 +314,11 @@ def main() -> int:
         "sim_collision_steps_without_reset": st.get("collision_without_reset", 0),
         "lap_stats": lap_stats([l["lap_time"] for l in laps]),
     }
+    # controllers that keep step statistics (MPCC: share of steps per plan source, steps without a safe plan)
+    stats = getattr(st["planner"], "stats", None)
+    if isinstance(stats, dict) and stats.get("steps"):
+        n = stats["steps"]
+        result["controller_stats"] = {k: (v / n if k != "steps" else v) for k, v in stats.items()}
     if hw:
         def phase(frozen_flag):
             pl = [l["lap_time"] for l in laps if l["frozen"] == frozen_flag]

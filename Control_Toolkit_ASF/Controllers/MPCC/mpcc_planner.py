@@ -288,7 +288,8 @@ class MPCCPlanner(template_planner):
         self.plant: Plant | None = None
         self.qp = None
         self.optimal_control_sequence = np.zeros((self.N, NU))
-        self.stats = {"steps": 0, "qp_fail": 0, "shifted": 0, "emergency": 0, "unsafe": 0,
+        # per step: which candidate was driven, and whether none passed the safety check ("unsafe")
+        self.stats = {"steps": 0, "qp_fail": 0, "new": 0, "creep": 0, "shifted": 0, "emergency": 0, "unsafe": 0,
                       "qp_time": 0.0, "step_time": 0.0}
         self.last_info: dict = {}
         self.debug: dict = {}
@@ -676,8 +677,7 @@ class MPCCPlanner(template_planner):
         st = self.stats
         st["steps"] += 1
         st["qp_fail"] += int(not ok)
-        st["shifted"] += int(source == "shifted")
-        st["emergency"] += int(source == "emergency")
+        st[source] += 1
         st["qp_time"] += qp_time
         st["step_time"] += step_time
         self.debug = {"source": source, "safe": safe, "clear": round(clear, 3)}
@@ -685,8 +685,8 @@ class MPCCPlanner(template_planner):
                           **self.debug}
         if st["steps"] % STATS_PRINT_EVERY == 0:
             n = st["steps"]
-            print(f"[MPCC] {n} steps: QP failed {100 * st['qp_fail'] / n:.1f}%, shifted plan "
-                  f"{100 * st['shifted'] / n:.1f}%, braking manoeuvre {100 * st['emergency'] / n:.1f}%, no safe plan "
+            print(f"[MPCC] {n} steps: QP failed {100 * st['qp_fail'] / n:.1f}%, creep {100 * st['creep'] / n:.1f}%, shifted plan "
+                  f"{100 * st['shifted'] / n:.1f}%, braking manoeuvre {100 * st['emergency'] / n:.1f}%, no safe candidate "
                   f"{100 * st['unsafe'] / n:.1f}%, mean QP {1e3 * st['qp_time'] / n:.1f} ms, "
                   f"mean step {1e3 * st['step_time'] / n:.1f} ms | last: {self.last_info}")
         if self.render_utils is not None:
