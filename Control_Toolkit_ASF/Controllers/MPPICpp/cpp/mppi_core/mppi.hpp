@@ -18,9 +18,6 @@ struct PlannerConfig {
     int n_render = 20;          // rollouts copied back for rendering
     float dt = 0.04f;
     float noise_std[NU] = {0.1f, 0.6f};
-    // Smooth sampling noise: independent normal values only every noise_knot_spacing steps of the free part of the
-    // horizon, linearly interpolated in between. 1: independent noise at every step (white, as mppi-lite-jax).
-    int noise_knot_spacing = 1;
     float control_min[NU] = {-1.f, -1.f};
     float control_max[NU] = {1.f, 1.f};
     bool motor_pid = false;
@@ -42,13 +39,6 @@ struct StepArgs {
     uint64_t key;                // RNG key of this step
 };
 
-// Sampling noise of sample b at knot time t (scaled by noise_std)
-inline void knot_noise(int b, int t, const StepArgs& a, float n[NU]) {
-    normal2(uint32_t(b), uint32_t(t), a.key, n[0], n[1]);
-    n[0] *= a.config.noise_std[0];
-    n[1] *= a.config.noise_std[1];
-}
-
 // Samples the controls of sample b around the shifted last plan, rolls the car out and returns the total cost.
 // Writes the controls to q (horizon, NU) and, if not null, the states to rollout (horizon, NX).
 inline float rollout_sample(int b, const StepArgs& a, float* q, float* rollout) {
@@ -58,9 +48,6 @@ inline float rollout_sample(int b, const StepArgs& a, float* q, float* rollout) 
     for (int i = 0; i < NX; ++i) s[i] = a.state[i];
     float u[NU], u_prev[NU] = {0.f, 0.f};
     float total = 0.f;
-    const int L = c.noise_knot_spacing > 1 ? c.noise_knot_spacing : 1;
-    int knot = -1;                        // knot before the current step (smooth noise)
-    float lo[NU] = {0.f, 0.f}, hi[NU] = {0.f, 0.f};  // noise at that knot and the next
     for (int t = 0; t < H; ++t) {
         if (t < D) {
             u[0] = a.sent_controls[t * NU];
@@ -73,22 +60,10 @@ inline float rollout_sample(int b, const StepArgs& a, float* q, float* rollout) 
                 if (a.noise) {
                     n0 = a.noise[(size_t(b) * H + t) * NU];
                     n1 = a.noise[(size_t(b) * H + t) * NU + 1];
-                } else if (L == 1) {
-                    float n[NU];
-                    knot_noise(b, t, a, n);
-                    n0 = n[0];
-                    n1 = n[1];
                 } else {
-                    // Knots at t = D, D + L, D + 2L, ...: the first free control is a knot
-                    const int k = (t - D) / L;
-                    if (k != knot) {
-                        knot = k;
-                        knot_noise(b, D + k * L, a, lo);
-                        knot_noise(b, D + (k + 1) * L, a, hi);
-                    }
-                    const float f = float(t - D - k * L) / float(L);
-                    n0 = lo[0] + f * (hi[0] - lo[0]);
-                    n1 = lo[1] + f * (hi[1] - lo[1]);
+                    normal2(uint32_t(b), uint32_t(t), a.key, n0, n1);
+                    n0 *= c.noise_std[0];
+                    n1 *= c.noise_std[1];
                 }
             }
             u[0] = clip(a.last_plan[src * NU] + n0, c.control_min[0], c.control_max[0]);

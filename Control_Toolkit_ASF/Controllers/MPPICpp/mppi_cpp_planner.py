@@ -46,7 +46,7 @@ def load_backend(backend):
         f'(CPU) or build.sh sycl (Intel GPU, source oneAPI\'s setvars.sh first, also before running).')
 
 
-# The JAX planner's weights (see mppi_lite_jax_planner.DEFAULT_COST_WEIGHTS for comments), except angular_smoothness
+# Same weights as the JAX planner (see mppi_lite_jax_planner.DEFAULT_COST_WEIGHTS for comments)
 DEFAULT_COST_WEIGHTS = {
     'lateral': 5.0,
     'heading': 2.0,
@@ -61,7 +61,7 @@ DEFAULT_COST_WEIGHTS = {
     'crash_margin': 0.15,
     'angular_control': 0.1,
     'translational_control': 0.01,
-    'angular_smoothness': 100.0,  # mppi-lite-jax: 1.0. Works with smooth sampling noise only, see README
+    'angular_smoothness': 1.0,
     'translational_smoothness': 0.01,
     'terminal_lateral': 25.0,
     'terminal_heading': 5.0,
@@ -97,9 +97,7 @@ def load_wall_map(car_length, car_width):
 
 class MPPICppPlanner(template_planner):
 
-    def __init__(self, backend=None, device=None, n_threads=None, noise_knot_spacing=None):
-        """noise_knot_spacing: smooth sampling noise, independent values every that many steps, linearly
-        interpolated in between. 1: independent noise at every step (white, as mppi-lite-jax). None: default."""
+    def __init__(self, backend=None, device=None, n_threads=None):
         self.backend, module = load_backend(backend if backend is not None else getattr(Settings, 'MPPI_CPP_BACKEND', None))
         super().__init__()
 
@@ -121,7 +119,6 @@ class MPPICppPlanner(template_planner):
         self.horizon = 35
         self.intermediate_steps = 2
         self.noise_std = (0.1, 0.6)  # [steering, acceleration] sampling noise
-        self.noise_knot_spacing = int(noise_knot_spacing) if noise_knot_spacing is not None else 4
         self.n_render = 20           # rollouts copied back for rendering
 
         self.delay_steps = int(round(Settings.CONTROL_DELAY / self.dt))
@@ -146,7 +143,7 @@ class MPPICppPlanner(template_planner):
             device=device_arg, batch_size=self.batch_size, horizon=self.horizon,
             intermediate_steps=self.intermediate_steps, delay_steps=self.delay_steps,
             max_waypoints=max(int(Settings.LOOK_AHEAD_STEPS), 1), n_render=self.n_render, dt=float(self.dt),
-            noise_std=np.array(self.noise_std, dtype=np.float32), noise_knot_spacing=self.noise_knot_spacing,
+            noise_std=np.array(self.noise_std, dtype=np.float32),
             control_min=np.array([-steering_limit, brake_limit], dtype=np.float32),
             control_max=np.array([steering_limit, accel_limit], dtype=np.float32),
             motor_pid=bool(Settings.MOTOR_PID_IN_CAR_MODEL), seed=0,

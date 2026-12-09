@@ -46,8 +46,7 @@ NB_MODULE(MPPI_MODULE, m) {
         .def(
             "__init__",
             [](Planner* self, DeviceArg device, int batch_size, int horizon, int intermediate_steps,
-               int delay_steps, int max_waypoints, int n_render, float dt, Array noise_std, int noise_knot_spacing,
-               Array control_min,
+               int delay_steps, int max_waypoints, int n_render, float dt, Array noise_std, Array control_min,
                Array control_max, bool motor_pid, uint64_t seed, Array car_params, Array cost_weights,
                Array wall_distance, Array wall_meta, Array corners, bool high_priority) {
                 mppi::PlannerConfig c;
@@ -68,7 +67,6 @@ NB_MODULE(MPPI_MODULE, m) {
                 }
                 c.motor_pid = motor_pid;
                 c.seed = seed;
-                c.noise_knot_spacing = noise_knot_spacing;
 
                 mppi::CarParams p;
                 check_size("car_params", car_params.size(), sizeof(p) / sizeof(float));
@@ -92,7 +90,7 @@ NB_MODULE(MPPI_MODULE, m) {
 #endif
             },
             "device"_a, "batch_size"_a, "horizon"_a, "intermediate_steps"_a, "delay_steps"_a, "max_waypoints"_a,
-            "n_render"_a, "dt"_a, "noise_std"_a, "noise_knot_spacing"_a, "control_min"_a, "control_max"_a, "motor_pid"_a, "seed"_a,
+            "n_render"_a, "dt"_a, "noise_std"_a, "control_min"_a, "control_max"_a, "motor_pid"_a, "seed"_a,
             "car_params"_a, "cost_weights"_a, "wall_distance"_a, "wall_meta"_a, "corners"_a,
             "high_priority"_a = true)
         .def(

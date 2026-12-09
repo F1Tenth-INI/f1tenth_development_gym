@@ -109,24 +109,9 @@ plain port jitter by ~0.07-0.08 rad (mppi-cpp ~0.12 rad, with the steering range
 10000 with the fix is smoother still (0.008) but tracks the raceline worse (up to ~1 m off, ~0.4 s slower per lap).
 `RPGDCppPlanner(fix_sent_controls=False, shift_steps=2)` with the JAX weights gives rpgd-lite-jax's behaviour.
 
-### mppi-cpp: smooth sampling noise
-
-With independent sampling noise at every step (white, as mppi-lite-jax) the smoothness weight cannot be raised:
-each step-to-step change of the noise has variance 2 * 0.1^2, so a noisy sample's smoothness cost is about
-`angular_smoothness * 0.66` over the horizon. Against the temperature of 3, already 200 gives every noisy sample a
-weight of ~exp(-40): only the unperturbed previous plan counts, the plan freezes and the car does not complete a lap.
-
-So mppi-cpp samples smooth noise (`noise_knot_spacing`, default 4): independent values only every 4 steps of the free
-part of the horizon, linearly interpolated in between. 1 is the old white noise, bit-identical to before (so
-`plan(noise=...)` still matches mppi-lite-jax). RCA1, 4 random starts each, batch 1024:
-
-| noise | `angular_smoothness` | steering jitter | crashes | flying lap |
-|---|---|---|---|---|
-| white | 1 | 0.099 rad | 0 of 4 | 22.2 s |
-| knots every 4 (default) | 100 (default) | 0.028 | 0 of 4 | 22.5 s |
-| knots every 4 | 200 | 0.025 | 1 of 4 | 22.4 s |
-| knots every 3 | 200 | 0.026 | 4 of 4 | 21.9 s |
-| white | 200 | ~0 (frozen) | no lap | - |
+mppi-cpp does not take this weight well: its sampling noise is independent per step (white), so with
+`angular_smoothness` >= 100 every noisy sample costs more than the unperturbed previous plan, the plan stops
+changing and the car does not complete a lap. Smoothing MPPI needs correlated (smooth) sampling noise first.
 
 Not ported: the residual car model (`MODEL_TYPE = 'residual'`, off by default) and the 4-substep rendering of the best
 plan's trajectory (rpgd-cpp draws the 1-substep trajectory that the cost uses).
