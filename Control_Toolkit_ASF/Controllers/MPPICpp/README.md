@@ -12,7 +12,14 @@ The cpu module also has `rpgd-cpp`, a port of `rpgd-lite-jax` (see [RPGD](#rpgd-
 
 ## Build
 
-Once, in the gym's Python environment: `pip install nanobind` (and CMake: `brew install cmake` or `pip install cmake`).
+Automatic: `mppi-cpp` and `rpgd-cpp` compile the module on start if it is missing or older than any file in `cpp/`,
+`CMakeLists.txt` or `build.sh` (e.g. after a `git pull`), with `build.sh` and the running Python (`autobuild.py`).
+The first build takes up to a minute, later ones only recompile what changed. It needs `nanobind` and `cmake`
+(in `requirements.txt`) and a C++17 compiler. The sycl module is only built automatically if oneAPI's `icpx` is on
+the PATH; an outdated sycl module is otherwise skipped and the cpu one used. `--MPPI_CPP_AUTO_BUILD False` turns this
+off: then an outdated module is not loaded (its Python interface may not match anymore).
+
+By hand, once in the gym's Python environment: `pip install nanobind` (and CMake: `brew install cmake` or `pip install cmake`).
 
 ```bash
 Control_Toolkit_ASF/Controllers/MPPICpp/build.sh                 # cpu backend

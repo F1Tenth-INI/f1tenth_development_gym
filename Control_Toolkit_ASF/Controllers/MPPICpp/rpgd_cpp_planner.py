@@ -6,10 +6,8 @@ and the control bounds, gradient_steps times. The plans run in parallel on a thr
 The population management (elites, time shift, resampling, Adam state shifts, warm start) is the JAX planner's,
 in numpy, as here below.
 
-Needs the CPU module (build.sh). Settings: MPPI_CPP_THREADS (None: hardware threads minus 2, at most batch_size), MPPI_CPP_HIGH_PRIORITY.
+Uses the cpu module, compiled on start if missing or outdated (autobuild.py, or build.sh by hand). Settings: MPPI_CPP_THREADS (None: hardware threads minus 2, at most batch_size), MPPI_CPP_HIGH_PRIORITY.
 """
-import importlib
-
 import numpy as np
 
 from Control_Toolkit_ASF.Controllers import template_planner
@@ -54,11 +52,12 @@ CONTROL_MAX = np.array([0.4, 10.0], dtype=np.float32)
 
 
 def load_cpu_module():
+    """The cpu module, compiled first if it is missing or older than the C++ sources (autobuild.py)."""
+    from Control_Toolkit_ASF.Controllers.MPPICpp.autobuild import load_module
     try:
-        return importlib.import_module('Control_Toolkit_ASF.Controllers.MPPICpp.mppi_cpu_ext')
+        return load_module('cpu')
     except ImportError as e:
-        raise ImportError(f'rpgd-cpp: C++ module not built ({e}). Build it with '
-                          f'Control_Toolkit_ASF/Controllers/MPPICpp/build.sh') from e
+        raise ImportError(f'rpgd-cpp: no C++ module ({e})') from e
 
 
 class RPGDCppPlanner(template_planner):

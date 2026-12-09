@@ -3,7 +3,7 @@
 Same sampling, car model (ODE:pacejka), costs and weighting as mppi_lite_jax_planner.py. Each sample's rollout and
 cost run in one CPU thread task or one GPU work-item (see cpp/mppi_core/mppi.hpp).
 
-Build the C++ module first, see build.sh:
+The C++ module is compiled on start if it is missing or outdated (autobuild.py). By hand, see build.sh:
     pip install nanobind && Control_Toolkit_ASF/Controllers/MPPICpp/build.sh          # CPU backend
     source /opt/intel/oneapi/setvars.sh && .../build.sh sycl                           # Intel GPU backend
 
@@ -11,6 +11,7 @@ Settings (utilities/Settings.py, also on the command line, e.g. --MPPI_CPP_BACKE
   MPPI_CPP_BACKEND: 'cpu', 'sycl' or None (sycl if it is built and loads, else cpu)
   MPPI_CPP_THREADS: cpu backend, number of threads. None: hardware threads minus 2 (minus 1 below 8)
   MPPI_CPP_DEVICE:  sycl backend, 'gpu', 'cpu' or None (SYCL's default device, which prefers a GPU)
+  MPPI_CPP_AUTO_BUILD: compile the module on start if it is missing or older than the C++ sources (default True)
   MPPI_CPP_HIGH_PRIORITY: cpu backend, raise the planner threads' priority (macOS QoS user-interactive; Linux nice
                     -10 with root / CAP_SYS_NICE). Fewer timing spikes when other processes load the CPU
 """
@@ -30,15 +31,14 @@ from utilities.waypoint_utils import WaypointUtils
 
 
 def load_backend(backend):
-    """The compiled module of a backend ('cpu' or 'sycl'), None: sycl if available, else cpu."""
-    import importlib
+    """The compiled module of a backend ('cpu' or 'sycl'), None: sycl if available, else cpu.
+    Compiles it first if it is missing or older than the C++ sources (see autobuild.py)."""
+    from Control_Toolkit_ASF.Controllers.MPPICpp.autobuild import load_module
     errors = {}
     for name in ([backend] if backend else ['sycl', 'cpu']):
-        if name not in ('cpu', 'sycl'):
-            raise ValueError(f"MPPI_CPP_BACKEND must be 'cpu', 'sycl' or None, got {name!r}")
         try:
-            return name, importlib.import_module(f'Control_Toolkit_ASF.Controllers.MPPICpp.mppi_{name}_ext')
-        except ImportError as e:  # not built, or (sycl) the oneAPI runtime is not on the library path
+            return name, load_module(name)
+        except ImportError as e:  # not buildable here, or (sycl) the oneAPI runtime is not on the library path
             errors[name] = e
     details = '; '.join(f'{k}: {v}' for k, v in errors.items())
     raise ImportError(

@@ -104,5 +104,6 @@ Control_Toolkit_ASF/Controllers/MPCAcados/c_generated_code/
 Control_Toolkit_ASF/Controllers/MPPICpp/cpp/build*/
 Control_Toolkit_ASF/Controllers/MPPICpp/mppi_*_ext*.so
 Control_Toolkit_ASF/Controllers/MPPICpp/mppi_*_ext*.pyd
+Control_Toolkit_ASF/Controllers/MPPICpp/cpp/.build-*.lock
 
 rosbags/
