@@ -17,15 +17,19 @@
 
     #root {
       display: grid;
-      grid-template-rows: 72px 1fr;
+      grid-template-rows: auto 1fr;
       height: 100%;
     }
 
     #topbar {
+      position: relative;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 16px;
-      padding: 0 12px;
+      gap: 8px 16px;
+      min-height: 56px;
+      padding: 6px 12px;
+      box-sizing: border-box;
       background: #0d2f7b;
     }
 
@@ -110,7 +114,7 @@
 
     .side-panel {
       position: fixed;
-      top: 72px;
+      top: var(--topbar-h, 72px);
       bottom: 48px;
       z-index: 40;
       display: flex;
@@ -538,6 +542,210 @@
       opacity: 0.45;
       cursor: not-allowed;
     }
+
+    /* ---------- Simulation remote controls ---------- */
+    #sim-controls {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    body.has-sim-controls #sim-controls {
+      display: flex;
+    }
+
+    .sim-btn,
+    #sim-speed {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      padding: 6px 10px;
+      font-size: 13px;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+      touch-action: manipulation;
+    }
+
+    #sim-speed option {
+      color: #000;
+    }
+
+    .sim-btn:disabled,
+    #sim-speed:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .sim-btn.warn {
+      border-color: #e0a0a0;
+    }
+
+    #sim-pause.paused {
+      background: #2d6a4f;
+      border-color: #95d5b2;
+    }
+
+    #sim-status-text {
+      font-size: 12px;
+      opacity: 0.9;
+      white-space: nowrap;
+    }
+
+    #sim-status-text.locked {
+      color: #ffb38a;
+    }
+
+    #sim-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 90px;
+      transform: translateX(-50%);
+      z-index: 80;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: rgba(4, 12, 38, 0.95);
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      font-size: 14px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    #sim-toast.show {
+      opacity: 1;
+    }
+
+    #menu-toggle {
+      display: none;
+    }
+
+    /* ---------- Phones / narrow screens ---------- */
+    @media (max-width: 820px) {
+      #topbar {
+        gap: 6px 10px;
+        padding: 6px 8px;
+      }
+
+      #topbar > strong {
+        font-size: 14px;
+      }
+
+      #status {
+        font-size: 11px;
+        flex: 1 1 140px;
+        min-width: 0;
+      }
+
+      #menu-toggle {
+        display: inline-flex;
+        margin-left: auto;
+        font-size: 18px;
+        min-height: 40px;
+        min-width: 44px;
+        justify-content: center;
+      }
+
+      /* view options collapse into a dropdown sheet */
+      #controls {
+        display: none;
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        z-index: 60;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 4px;
+        margin: 0;
+        padding: 10px 12px 14px;
+        background: rgba(13, 47, 123, 0.98);
+        box-shadow: 0 8px 18px rgba(0, 0, 0, 0.45);
+        font-size: 16px;
+      }
+
+      #topbar.menu-open #controls {
+        display: flex;
+      }
+
+      #controls label {
+        padding: 9px 4px;
+      }
+
+      #controls input[type="checkbox"] {
+        width: 22px;
+        height: 22px;
+      }
+
+      #controls .topbar-toggle,
+      #toggle-follow {
+        padding: 11px 12px;
+        font-size: 15px;
+        text-align: left;
+      }
+
+      /* simulation controls become a bottom toolbar within thumb reach */
+      #sim-controls {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 55;
+        justify-content: space-around;
+        gap: 4px;
+        padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+        background: rgba(13, 47, 123, 0.96);
+        border-top: 1px solid rgba(255, 255, 255, 0.25);
+      }
+
+      .sim-btn,
+      #sim-speed {
+        min-height: 44px;
+        min-width: 44px;
+        justify-content: center;
+        font-size: 18px;
+        padding: 4px 8px;
+      }
+
+      #sim-speed {
+        font-size: 15px;
+      }
+
+      .sim-btn .lbl {
+        display: none;
+      }
+
+      #sim-status-text {
+        order: -1;
+        flex-basis: 100%;
+        text-align: center;
+        font-size: 12px;
+      }
+
+      body.has-sim-controls #root {
+        padding-bottom: calc(96px + env(safe-area-inset-bottom));
+        box-sizing: border-box;
+      }
+
+      body.has-sim-controls .side-panel {
+        bottom: calc(96px + env(safe-area-inset-bottom));
+      }
+
+      #plots-panel {
+        width: 100vw;
+        min-width: 0;
+        max-width: 100vw;
+      }
+
+      #sim-toast {
+        bottom: calc(110px + env(safe-area-inset-bottom));
+      }
+    }
   </style>
 </head>
 
@@ -546,9 +754,26 @@
     <div id="topbar">
       <strong>F1TENTH Web Renderer</strong>
       <span id="status">Connecting...</span>
+      <div id="sim-controls" role="toolbar" aria-label="Simulation controls">
+        <span id="sim-status-text"></span>
+        <button id="sim-restart" class="sim-btn warn" type="button" title="Restart the simulation from the start positions (also forgets the opponent table)"><span class="ico">&#x27F2;</span><span class="lbl">Restart</span></button>
+        <button id="sim-pause" class="sim-btn" type="button" title="Pause / resume the simulation"><span class="ico">&#x23F8;</span><span class="lbl">Pause sim</span></button>
+        <button id="sim-step" class="sim-btn" type="button" title="Advance one control step (pauses the simulation)"><span class="ico">&#x23ED;</span><span class="lbl">Step</span></button>
+        <select id="sim-speed" title="Simulation speed (1&times; = real time)" aria-label="Simulation speed">
+          <option value="0.25">0.25&times;</option>
+          <option value="0.5">0.5&times;</option>
+          <option value="1">1&times;</option>
+          <option value="2">2&times;</option>
+          <option value="4">4&times;</option>
+          <option value="max">max</option>
+        </select>
+        <button id="sim-reset-table" class="sim-btn" type="button" title="Forget everything learned about the opponent (lookup table)"><span class="ico">&#x267B;</span><span class="lbl">Reset opp. table</span></button>
+        <button id="sim-stop" class="sim-btn warn" type="button" title="Stop the simulation and save recordings"><span class="ico">&#x23F9;</span><span class="lbl">Stop</span></button>
+      </div>
+      <button id="menu-toggle" class="topbar-toggle" type="button" aria-expanded="false" aria-controls="controls" title="View options">&#9776;</button>
       <div id="controls">
         <button id="toggle-stream" type="button" class="topbar-toggle playing" aria-pressed="true"
-          title="Pause: disconnect from backend and stop rendering">Pause</button>
+          title="Pause view: disconnect from backend and stop rendering (the simulation keeps running)">Pause view</button>
         <button id="toggle-follow" type="button" aria-pressed="false">Free view</button>
         <label><input id="toggle-map" type="checkbox" checked />Show Map</label>
         <label><input id="toggle-history" type="checkbox" />Show position history</label>
@@ -622,6 +847,7 @@
       </section>
     </div>
   </aside>
+  <div id="sim-toast" role="status" aria-live="polite"></div>
   <div id="replay-bar" aria-label="Recording replay controls">
     <button id="replay-play" type="button" title="Play or pause recording replay">Play</button>
     <button id="replay-live" type="button" title="Follow the running simulation (live tail)">Follow sim</button>
@@ -1338,11 +1564,11 @@
       if (!btn) return;
       btn.classList.toggle("playing", !viewerPaused);
       btn.classList.toggle("paused", viewerPaused);
-      btn.textContent = viewerPaused ? "Play" : "Pause";
+      btn.textContent = viewerPaused ? "Resume view" : "Pause view";
       btn.setAttribute("aria-pressed", viewerPaused ? "false" : "true");
       btn.title = viewerPaused
         ? "Resume streaming from backend"
-        : "Pause: disconnect from backend and stop rendering";
+        : "Pause view: disconnect from backend and stop rendering (the simulation keeps running)";
     }
 
     function startRenderLoop() {
@@ -3340,7 +3566,9 @@
         if (Number.isFinite(cfg.opponent_car_width)) opponentCarWidthM = cfg.opponent_car_width;
         applyReplayUiConfig(cfg);
         if (typeof cfg.camera_auto_follow === "boolean") {
-          cameraFollowEgo = cfg.camera_auto_follow;
+          // On phones a fixed camera rarely shows the cars: follow the ego by default there.
+          const narrowScreen = window.matchMedia && window.matchMedia("(max-width: 820px)").matches;
+          cameraFollowEgo = cfg.camera_auto_follow || narrowScreen;
           updateFollowButton();
         }
         if (replayRecordingEnabled) {
@@ -4307,6 +4535,144 @@
     scheduleBackgroundPolls();
     updateFollowButton();
     bootstrapViewer();
+
+    // ---------------------------------------------------------------------------
+    // Simulation remote control + responsive layout
+    // ---------------------------------------------------------------------------
+    (function simRemoteControl() {
+      const urlToken = new URLSearchParams(window.location.search).get("token") || "";
+      const topbarEl = document.getElementById("topbar");
+      const statusTextEl = document.getElementById("sim-status-text");
+      const pauseBtn = document.getElementById("sim-pause");
+      const speedSel = document.getElementById("sim-speed");
+      const resetTableBtn = document.getElementById("sim-reset-table");
+      const toastEl = document.getElementById("sim-toast");
+      const menuBtn = document.getElementById("menu-toggle");
+      const allControls = document.querySelectorAll("#sim-controls button, #sim-controls select");
+      let simStatus = null;
+      let toastTimer = null;
+
+      function toast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+      }
+
+      async function sendSimCommand(cmd, value) {
+        try {
+          const r = await fetch("/command", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cmd, value, token: urlToken }),
+          });
+          const res = await r.json().catch(() => ({}));
+          if (!r.ok || !res.ok) {
+            toast(`Command failed: ${res.error || r.status}`);
+            return false;
+          }
+          return true;
+        } catch (err) {
+          toast("Simulation not reachable");
+          return false;
+        } finally {
+          setTimeout(refreshSimStatus, 150);
+        }
+      }
+
+      function renderSimStatus(st) {
+        const enabled = !!(st && st.controls_enabled);
+        document.body.classList.toggle("has-sim-controls", enabled);
+        if (!enabled) return;
+        const locked = st.token_required && !urlToken;
+        allControls.forEach((el) => {
+          el.disabled = locked;
+          if (locked) el.title = "Controls need ?token=... in the page URL";
+        });
+        const paused = !!st.paused;
+        pauseBtn.classList.toggle("paused", paused);
+        pauseBtn.querySelector(".ico").textContent = paused ? "▶" : "⏸";
+        pauseBtn.querySelector(".lbl").textContent = paused ? "Resume sim" : "Pause sim";
+        if (document.activeElement !== speedSel) {
+          const v = st.speed == null ? "max" : String(st.speed);
+          if ([...speedSel.options].some((o) => o.value === v)) speedSel.value = v;
+        }
+        resetTableBtn.style.display = st.has_opponent_table ? "" : "none";
+        const parts = [];
+        if (paused) parts.push("PAUSED");
+        if (st.sim_time != null) parts.push(`t ${Number(st.sim_time).toFixed(1)} s`);
+        parts.push(`laps ${st.laps || 0}`);
+        if (st.last_lap_s != null) parts.push(`last ${Number(st.last_lap_s).toFixed(2)} s`);
+        if (st.overtaking) parts.push(`overtaking ${st.overtaking}`);
+        statusTextEl.textContent = parts.join(" · ");
+        statusTextEl.classList.toggle("locked", st.overtaking === "locked");
+        updateTopbarHeight();
+      }
+
+      async function refreshSimStatus() {
+        try {
+          const r = await fetch("/sim-status", { cache: "no-store" });
+          if (!r.ok) throw new Error(String(r.status));
+          simStatus = await r.json();
+        } catch (err) {
+          simStatus = null;
+        }
+        renderSimStatus(simStatus);
+      }
+
+      document.getElementById("sim-restart").addEventListener("click", async () => {
+        if (!confirm("Restart the simulation from the start positions? The opponent table is cleared as well.")) return;
+        if (await sendSimCommand("restart")) toast("Simulation restarted");
+      });
+      pauseBtn.addEventListener("click", () => {
+        sendSimCommand(simStatus && simStatus.paused ? "resume" : "pause");
+      });
+      document.getElementById("sim-step").addEventListener("click", () => sendSimCommand("step"));
+      speedSel.addEventListener("change", async () => {
+        if (await sendSimCommand("speed", speedSel.value)) {
+          toast(speedSel.value === "max" ? "Speed: unlimited" : `Speed: ${speedSel.value}×`);
+        }
+        speedSel.blur();
+      });
+      resetTableBtn.addEventListener("click", async () => {
+        if (!confirm("Forget everything learned about the opponent? The ego will trail again for 2 laps.")) return;
+        if (await sendSimCommand("reset_opponent_table")) toast("Opponent table cleared");
+      });
+      document.getElementById("sim-stop").addEventListener("click", async () => {
+        if (!confirm("Stop the simulation? Recordings are saved; the run ends.")) return;
+        if (await sendSimCommand("stop")) toast("Stopping simulation");
+      });
+
+      // ☰ view-options sheet (narrow screens)
+      menuBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const open = !topbarEl.classList.contains("menu-open");
+        topbarEl.classList.toggle("menu-open", open);
+        menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      canvas.addEventListener("pointerdown", () => {
+        if (topbarEl.classList.contains("menu-open")) {
+          topbarEl.classList.remove("menu-open");
+          menuBtn.setAttribute("aria-expanded", "false");
+        }
+      });
+
+      // Side panels sit below the (now variable-height) top bar; canvas must refit.
+      let lastTopbarH = -1;
+      function updateTopbarHeight() {
+        const h = Math.round(topbarEl.getBoundingClientRect().height);
+        if (h === lastTopbarH) return;
+        lastTopbarH = h;
+        document.documentElement.style.setProperty("--topbar-h", `${h}px`);
+        resizeCanvas();
+      }
+      if (window.ResizeObserver) new ResizeObserver(updateTopbarHeight).observe(topbarEl);
+      window.addEventListener("resize", updateTopbarHeight);
+      updateTopbarHeight();
+
+      refreshSimStatus();
+      setInterval(refreshSimStatus, 1000);
+    })();
   </script>
 </body>
 

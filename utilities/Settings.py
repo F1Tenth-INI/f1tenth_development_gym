@@ -249,6 +249,8 @@ class Settings():
     WEB_RENDER_HOST = '0.0.0.0'          # web renderer bind host (0.0.0.0 exposes to LAN/VPN)
     WEB_RENDER_PORT = 8765               # base TCP port for actor 0; actor N uses WEB_RENDER_PORT + N
     WEB_RENDER_AUTO_OPEN = True          # open a browser tab per sim on startup (one tab per renderer)
+    WEB_RENDER_SIM_CONTROLS = True       # allow the browser to restart / pause / step / change speed of the sim
+    WEB_RENDER_CONTROL_TOKEN = None      # if set, controls require ?token=<value> in the page URL (renderer is LAN-visible)
     WEB_RENDER_DRAW_POLYNOMIAL = False    # show fitted local raceline polynomial in the web renderer
     # Live display delay in *simulation* seconds. Same-PC pygame parity ≈ 1 control step (~0.04–0.08).
     # Raise (e.g. 1.5–2.5) only for remote/VPN viewing where you prefer smoothness over lag.

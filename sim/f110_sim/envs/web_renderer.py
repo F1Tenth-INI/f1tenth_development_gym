@@ -1,5 +1,7 @@
 import errno
+import hmac
 import json
+import queue
 import math
 import os
 import sys
@@ -1137,6 +1139,12 @@ class WebEnvRenderer:
         self._sim_time_rate = 1.0
         self._control_dt, self._control_hz, self._max_sim_frequency = self._read_control_timing()
         self._frame_id = 0
+        # Simulation remote control (browser -> sim). Disabled until the simulation that owns this
+        # renderer calls enable_sim_controls(); the standalone CSV replay viewer never does.
+        self._sim_commands: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=64)
+        self._sim_controls_enabled = False
+        self._sim_control_token: Optional[str] = None
+        self._sim_status: Dict[str, Any] = {}
         self._static_overlay: Dict[str, Any] = {}
         self._static_overlay_keys = {
             "waypoints",
@@ -1351,6 +1359,14 @@ class WebEnvRenderer:
                     self._write_body(body)
                     return
 
+                if path == "/sim-status":
+                    with renderer._lock:
+                        payload = dict(renderer._sim_status)
+                    payload["controls_enabled"] = renderer._sim_controls_enabled
+                    payload["token_required"] = renderer._sim_control_token is not None
+                    self._send_json(payload)
+                    return
+
                 if path == "/viewer-heartbeat":
                     viewer_id = query.get("viewer_id", [""])[0].strip()
                     now = time.time()
@@ -1368,6 +1384,52 @@ class WebEnvRenderer:
 
                 self.send_response(HTTPStatus.NOT_FOUND)
                 self.end_headers()
+
+            def do_POST(self):
+                path = urlparse(self.path).path
+                if path != "/command":
+                    self._send_json({"ok": False, "error": "not found"}, status=404)
+                    return
+                if not renderer._sim_controls_enabled:
+                    self._send_json({"ok": False, "error": "simulation controls disabled"}, status=403)
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = 0
+                if length <= 0 or length > 4096:
+                    self._send_json({"ok": False, "error": "bad request size"}, status=400)
+                    return
+                try:
+                    body = json.loads(self.rfile.read(length).decode("utf-8"))
+                except (ValueError, UnicodeDecodeError):
+                    self._send_json({"ok": False, "error": "invalid json"}, status=400)
+                    return
+                if not isinstance(body, dict):
+                    self._send_json({"ok": False, "error": "invalid payload"}, status=400)
+                    return
+                token = renderer._sim_control_token
+                if token is not None and not hmac.compare_digest(str(body.get("token", "")), token):
+                    self._send_json({"ok": False, "error": "invalid token"}, status=401)
+                    return
+                cmd = str(body.get("cmd", ""))
+                if cmd not in renderer.SIM_COMMANDS:
+                    self._send_json({"ok": False, "error": f"unknown command {cmd!r}"}, status=400)
+                    return
+                if cmd == "speed" and body.get("value") not in (None, "max", "unlimited"):
+                    try:
+                        factor = float(body.get("value"))
+                    except (TypeError, ValueError):
+                        factor = float("nan")
+                    if not (0.05 <= factor <= 50.0):
+                        self._send_json({"ok": False, "error": "speed must be 0.05..50 or 'max'"}, status=400)
+                        return
+                try:
+                    renderer._sim_commands.put_nowait({"cmd": cmd, "value": body.get("value")})
+                except queue.Full:
+                    self._send_json({"ok": False, "error": "command queue full"}, status=503)
+                    return
+                self._send_json({"ok": True, "cmd": cmd})
 
             def log_message(self, format: str, *args):
                 return
@@ -1399,6 +1461,35 @@ class WebEnvRenderer:
         )
         if self.auto_open_browser:
             threading.Thread(target=self._autolaunch_on_startup_once, daemon=True).start()
+
+    # ------------------------------------------------------------------ #
+    # Simulation remote control
+    # ------------------------------------------------------------------ #
+    SIM_COMMANDS = frozenset({
+        "pause", "resume", "toggle_pause", "step", "restart", "speed", "reset_opponent_table", "stop",
+    })
+
+    def enable_sim_controls(self, token: Optional[str] = None) -> None:
+        """Allow browsers to send SIM_COMMANDS (called by the simulation that owns this renderer)."""
+        self._sim_control_token = str(token) if token else None
+        self._sim_controls_enabled = True
+
+    def pop_sim_commands(self) -> list:
+        """Drain pending browser commands (thread-safe; called from the simulation loop)."""
+        out = []
+        while True:
+            try:
+                out.append(self._sim_commands.get_nowait())
+            except queue.Empty:
+                return out
+
+    def set_sim_status(self, status: Dict[str, Any]) -> None:
+        with self._lock:
+            self._sim_status = dict(status)
+
+    def set_max_sim_frequency(self, max_hz: Optional[float]) -> None:
+        """Keep the frame-pacing estimate in sync when the sim speed is changed at runtime."""
+        self._max_sim_frequency = None if max_hz is None else float(max_hz)
 
     def _prune_inactive_viewers_locked(self, now_s: Optional[float] = None):
         now_s = time.time() if now_s is None else now_s
@@ -2031,8 +2122,10 @@ class WebEnvRenderer:
             if static_overlay:
                 self._static_overlay = static_overlay
 
+            # force_publish: re-send an unchanged frame (paused sim) so newly opened pages show it.
             if (
                 not terminal_step
+                and not bool(render_obs.get("force_publish", False))
                 and self._last_published_sim_time is not None
                 and not (self._replay_recording_enabled and self._replay_archive_preloaded)
             ):
