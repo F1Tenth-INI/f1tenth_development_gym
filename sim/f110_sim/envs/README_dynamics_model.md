@@ -45,9 +45,9 @@ The control delay (`Settings.CONTROL_DELAY`) is **not** part of this model. The 
 ## 2. Processing pipeline per sub-step
 
 ```
-desired steering ──► × steering_multiplier ──► P-servo (servo_p, rate limit sv_min/max) ──► δ̇ ──► δ clipped to [s_min, s_max]
+desired steering ──► P-servo (servo_p, rate limit sv_min/max) ──► δ̇ ──► δ clipped to [s_min, s_max]
 
-accel command ──► brake/accel multiplier ──► power + speed limits (a_min, a_max·v_switch/v, v_min, v_max)
+accel command ──► power + speed limits (a_min, a_max·v_switch/v, v_min, v_max)
               ──► + rolling resistance ──► clip to ±μg ──► a_x
 
 (δ, δ̇, a_x, state) ──► kinematic step ─┐
@@ -57,17 +57,30 @@ accel command ──► brake/accel multiplier ──► power + speed limits (a
 ### 2.1 Actuators
 
 **Steering.** The servo is a first-order proportional loop with a rate limit:
-δ̇ = clip(k_servo · (k_steer · δ_cmd − δ), sv_min, sv_max). The angle δ is limited to the steering lock [s_min, s_max].
-- `steering_multiplier` (k_steer) calibrates the controller's command against the real bicycle-equivalent wheel angle. It covers the servo linkage, Ackermann geometry and servo trim.
+δ̇ = clip(k_servo · (δ_cmd − δ), sv_min, sv_max). The angle δ is limited to the steering lock [s_min, s_max].
+- δ_cmd is the physical bicycle-equivalent wheel angle. The car model has no command calibration: the mapping from
+  angle to servo position (servo linkage, Ackermann geometry, trim) belongs to the car's low-level controller
+  (`steering_angle_to_servo_gain` / `_offset` in `vesc.yaml`). See "Actuator calibration" below.
 - `s_max` is the effective lock: the largest bicycle-equivalent angle the real car reaches.
 
-**Longitudinal.** The commanded acceleration is first scaled by `accel_multiplier` (for a > 0) or `brake_multiplier` (for a < 0). The switch between the two is a smooth tanh, so the model stays differentiable. These are ESC calibration factors: the real ESC converts the command into motor current, and the resulting acceleration is not equal to the command. Then come the classic CommonRoad limits:
+**Longitudinal.** The command is the physical acceleration. Converting it into motor current is the job of the
+low-level controller (`acceleration_to_current_gain` / `deceleration_to_current_gain` in `vesc.yaml`). The model applies the classic CommonRoad limits:
 - the power limit a ≤ a_max·v_switch/v above v_switch,
 - the speed limits v_min / v_max,
 - the a_min / a_max limits,
 - the friction limit |a| ≤ μg.
 
 **Rolling resistance:** a_rr = −c_rr · g · sign(v_x). It uses a smooth sign function, v/√(v² + v_dead²), so the car comes to rest instead of oscillating around v = 0.
+
+**Actuator calibration (not in the model).**
+
+Until 2026-12-10 the car files had `steering_multiplier`, `accel_multiplier` and `brake_multiplier`, which scaled the
+command inside the model. They are gone: every controller (MPPI, MPC, pure pursuit, RL) commands physical values, and a
+car whose real steering or acceleration differs from the command is fixed in its low-level controller. The sysid fit
+(`Control_Toolkit_ASF/Controllers/SysId/fit_parameters.py`) still estimates the ratio real / commanded
+(`steer_calib`, `accel_calib`, `brake_calib`) and prints the `vesc.yaml` correction:
+`steering_angle_to_servo_gain / steer_calib`, `acceleration_to_current_gain / accel_calib`,
+`deceleration_to_current_gain / brake_calib`. After the correction a new fit should give ≈ 1.
 
 ### 2.2 Dynamic single-track model (`_pacejka_step`)
 
@@ -231,9 +244,11 @@ These come straight from the data, without any model, and support the fitted val
 - **Understeer.** Curvature drops with speed. A fit κ = c·δ/(L(1 + K v²)) gives K ≈ 0.067 s²/m², i.e. about 38% less curvature than kinematic at 3 m/s.
 - **Grip.** Steady lateral acceleration v·r levels off at about 5–6 m/s² at high speed, so μ ≈ 0.6.
 - **Drivetrain.** Rear/front wheel speed ratio is 0.9995 at all accelerations, so the car is 4WD with locked drive (basis of the friction ellipse in 2.2).
-- **Longitudinal.** A regression gives a ≈ 1.29·u⁺ − 1.4 m/s² for u > 0, and much stronger deceleration than commanded for u < 0. This matches `accel_multiplier`, `c_rr` and `brake_multiplier`.
+- **Longitudinal.** A regression gives a ≈ 1.29·u⁺ − 1.4 m/s² for u > 0, and much stronger deceleration than commanded for u < 0. This matches the then `accel_multiplier`, `c_rr` and `brake_multiplier` (now actuator calibration, see 2.1).
 
 ### 4.4 Identified values
+
+(2026-10 fit. The three multipliers in this table are no longer car parameters, see 2.1.)
 
 | parameter | old | new | justification |
 |---|---|---|---|

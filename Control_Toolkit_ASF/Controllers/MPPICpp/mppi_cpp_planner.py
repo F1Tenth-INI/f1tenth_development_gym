@@ -132,9 +132,9 @@ class MPPICppPlanner(template_planner):
         if Settings.FRICTION_FOR_CONTROLLER is not None:
             car_params[0] = Settings.FRICTION_FOR_CONTROLLER
         mu = float(car_params[0])
-        steering_limit = vp.s_max / vp.steering_multiplier
-        accel_limit = min(vp.a_max, mu * vp.g) / vp.accel_multiplier
-        brake_limit = max(vp.a_min, -mu * vp.g) / vp.brake_multiplier
+        steering_limit = vp.s_max
+        accel_limit = min(vp.a_max, mu * vp.g)
+        brake_limit = max(vp.a_min, -mu * vp.g)
         wall_distance, wall_meta, corners = load_wall_map(vp.length, vp.width)
 
         if self.backend == 'sycl':

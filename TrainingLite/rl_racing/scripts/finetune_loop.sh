@@ -23,7 +23,7 @@ for suffix in ${SUFFIXES}; do
     --SAC_CHECKPOINT_FREQUENCY 10000 \
     --SIMULATION_LENGTH 50000 \
     --MAX_SIM_FREQUENCY 250 \
-    --ENV_CAR_PARAMETER_FILE gym_car_parameters_finetune.yml \
+    --ENV_CAR_PARAMETER_FILE sim1_car_parameters.yml \
     --SAC_TERMINATE_BELOW_LAPTIME 23.0 \
     --save_replay_buffer True \
     --load_replay_buffer True \

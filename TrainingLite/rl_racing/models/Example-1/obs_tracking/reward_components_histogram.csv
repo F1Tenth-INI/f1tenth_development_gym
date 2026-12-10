@@ -1,0 +1,14 @@
+component,accumulated,count
+cbf_penalty,0.0,149976
+crash_reward,-3641.769531792976,149976
+d_action_penality,-16651.2277568815,149976
+fast_lap_reward,0.0,149976
+lap_finished_reward,0.0,149976
+mpc_penalty,0.0,149976
+progress,28045.199678934438,149976
+proximity_penalty,0.0,149976
+slip_penalty,0.0,149976
+speed_cap_penalty,0.0,149976
+spin_reward,0.0,149976
+stuck_reward,-2245.8499999999894,149976
+wp_distance_penalty,-1865.3143431192668,149976
