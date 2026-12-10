@@ -44,9 +44,12 @@ from utilities.recording_keyboard_listener import start_recording_keyboard_liste
 from utilities.recording_replay import get_virtual_opponent_poses_for_render
 from utilities.render_utilities import RenderUtils
 from utilities.saving_helpers import move_csv_to_crash_folder, save_experiment_data
+from types import SimpleNamespace
+
 from utilities.state_utilities import (
     ANGULAR_VEL_Z_IDX,
     LINEAR_VEL_X_IDX,
+    LINEAR_VEL_Y_IDX,
     POSE_THETA_IDX,
     POSE_X_IDX,
     POSE_Y_IDX,
@@ -65,6 +68,10 @@ from utilities.waypoint_utils import (
     fit_local_raceline_polynomial_parametric,
     transform_from_car_coordinates,
 )
+
+from utilities import pp_predictor
+from utilities.opponent_lookup_table import OpponentLookupTable
+from utilities.car_files.vehicle_parameters import VehicleParameters, car_parameter_file_for_agent
 
 try:
     from TrainingLite.rl_racing.RewardCalculator import RewardCalculator
@@ -108,6 +115,13 @@ class CarSystem:
         self.backward_predictor = None
         if not Settings.ROS_BRIDGE:
             self.start_recorder()
+
+        # New attributes added for opponent trajectory prediction
+        self.is_ego = False # Flag to determine if opponent trajectories need to be computed.
+        self.k2_controls = None # Stores opponent controls computed in simulation step k-2
+        self.opponent_predictions = None # Stores opponent trajectory predictions for the current step.
+        self.opponent_predictor = None # Helper Class that contains predictor logic
+        self.opponent_lookup_table = None  # Baseline: lap-indexed table of LiDAR-observed opponent states (ego only)
 
     def _init_timing_and_control_state(self) -> None:
         self.time = 0.0
@@ -270,6 +284,10 @@ class CarSystem:
             self.virtual_opponents.reset()
         if self.opponent_tracker is not None:
             self.opponent_tracker.reset()
+        if getattr(self, "opponent_lookup_table", None) is not None:
+            self._follow_weight = None
+            self.opponent_lookup_table.new_epoch()  # keep the table across env resets
+        self._lut_last_obs = None
         self.planner.reset()
         self.waypoint_utils.reset_frenet_progress()
 
@@ -401,6 +419,11 @@ class CarSystem:
             "lidar_points": self.lidar_utils.processed_points_map_coordinates,
             **self._lap_metrics(),
             **self._virtual_opponent_observation_fields(),
+            #Add opponent predictions to controller observation so that the planner can use them.
+            "opponent_predictions": (
+                None if self.opponent_predictions is None
+                else np.asarray(self.opponent_predictions, dtype=np.float32)
+            ),
         }
         controller_observation.update(
             self.opponent_tracker.to_controller_observation(self.car_state)
@@ -557,6 +580,11 @@ class CarSystem:
         if not self.car_state_history:
             self._append_car_state_history()
 
+
+        # Predict opponent trajectories if this is the ego car
+        if self.is_ego:
+            self.predict_opponents(driver_observation)
+
         self.controller_observation = self._build_controller_observation(driver_observation)
 
         if self.planner is not None:
@@ -589,6 +617,43 @@ class CarSystem:
         return self.angular_control, self.translational_control
 
 
+    def predict_opponents(self, driver_observation):
+        if getattr(Settings, "OPPONENT_PREDICTION_SOURCE", "pure_pursuit") == "lookup_table":
+            self._predict_opponents_lookup_table()
+            return
+        env_state = driver_observation.get("env_state")
+        car_states = env_state.get("car_states") if env_state is not None else []
+
+        if len(car_states) < 2:
+            # There are no opponents
+            self.opponent_predictions = None
+            return
+
+        if self.opponent_predictor is None:
+            self.opponent_predictor = pp_predictor.PurePursuitPredictor(self.waypoint_utils)
+
+        opponent_states = car_states[1:]  # Exclude ego car (index 0)
+        controls = env_state["controls"][1:] # Controls computed in step k-1
+
+        if self.k2_controls is None:
+            # Reset just happened
+            controls = [np.zeros(2) for _ in opponent_states]
+            self.k2_controls = controls
+
+        predictions = []
+        opponent_controls = zip(opponent_states, self.k2_controls, controls)
+
+        for state, k2, k1 in opponent_controls:
+            predicted_trajectory = self.opponent_predictor.predict(state, pending_controls=[k2, k1], vel_factor=Settings.OPPONENTS_VEL_FACTOR)
+            predictions.append(predicted_trajectory[:, [POSE_X_IDX, POSE_Y_IDX, POSE_THETA_IDX]])
+
+        self.opponent_predictions = np.array(predictions)
+        self.prev_opponent_controls = controls # Update k-2 controls for the next step
+
+
+        
+
+
 
     def on_step_end(self, observation=None):
         if observation is None:
@@ -596,6 +661,8 @@ class CarSystem:
 
         self._ingest_driver_observation(observation)
         self._update_opponent_tracker()
+        self._update_opponent_lookup_table(observation)
+        self._update_opponent_live_plot()
         self._append_car_state_history()
         self._virtual_opponent_collision = self._check_virtual_opponent_collision(observation)
 
@@ -655,6 +722,225 @@ class CarSystem:
             self.lidar_utils.all_angles_rad,
             self.waypoint_utils.get_corridor_waypoints(self.opponent_tracker.max_range),
         )
+
+    def _predict_opponents_lookup_table(self):
+        """Opponent predictions for the MPC from the LiDAR lookup table (no ground truth).
+
+        Output (n_opponents, horizon+1, 6): [x, y, heading, follow, sigma_s, sigma_d].
+        follow: 1 = stay behind, 0 = free to overtake, one value for the whole horizon. It only
+        depends on whether a passing car fits beside where the opponent may be (its uncertainty)
+        at the tightest point of the horizon. sigma_d widens the opponent's collision box.
+        """
+        table = self.opponent_lookup_table
+        last = self._lut_observation()
+        if last is None or self.car_state is None:
+            self.opponent_predictions = None
+            self._follow_weight = None
+            return
+        obs_time, obs_xy, obs_vel = last
+        n_steps = int(getattr(self.planner, "horizon", 40))
+        k_sigma = float(Settings.OPPONENT_LATERAL_SIGMA_MARGIN)
+        _, s_ego, d_ego = table.project(np.asarray(self.car_state)[[POSE_X_IDX, POSE_Y_IDX]])
+        # Overtaking is only allowed if the pass can be finished while the same side stays open.
+        # That can take longer than the planner's horizon.
+        n_check = max(n_steps, int(round(float(Settings.OPPONENT_OVERTAKE_CHECK_HORIZON_S) / Settings.TIMESTEP_CONTROL)))
+        traj, pred = table.predict_for_planner(
+            obs_xy, obs_vel, n_check, Settings.TIMESTEP_CONTROL,
+            elapsed_s=table.time - obs_time, sigma_margin=3.0,
+        )
+        full_pred = pred
+        traj = traj[:n_steps + 1]
+        pred = {key: (v[:n_steps + 1] if isinstance(v, np.ndarray) else v) for key, v in pred.items()}
+        ds = (pred["s"][0] - s_ego + table.track_length / 2) % table.track_length - table.track_length / 2
+        ego_length, ego_width = get_ego_car_dimensions()
+        body_width = 0.5 * (ego_width + table.car_width)
+
+        # --- follow weight: 1 without enough room, fading to 0 over OPPONENT_OVERTAKE_FADE_M of spare room
+        needed = body_width + float(Settings.OPPONENT_OVERTAKE_SAFETY_GAP)
+        duration = table.pass_duration(
+            full_pred, gap=float(ds), speed=float(self.car_state[LINEAR_VEL_X_IDX]),
+            clearance=0.5 * (ego_length + self._opponent_length) + 0.3,
+            speed_factor=float(Settings.OPPONENT_OVERTAKE_SPEED_FACTOR))
+        # cannot be finished in time -> clearly no room
+        spare = (-1.0 if duration is None else table.passing_space(full_pred, duration)) - needed
+        x = float(np.clip(1.0 - spare / float(Settings.OPPONENT_OVERTAKE_FADE_M), 0.0, 1.0))
+        target = x * x * (3.0 - 2.0 * x)
+        previous = getattr(self, "_follow_weight", None)
+        alongside = abs(ds) < ego_length + 0.2 and abs(d_ego - pred["d"][0]) > body_width
+        if ds <= 0.0:  # the opponent is behind us
+            follow = 0.0
+        elif previous is None:
+            follow = 0.0 if alongside else target
+        else:
+            if alongside:  # do not push the car back out of a pass it is already in
+                target = min(target, previous)
+            tau = 0.2 if target > previous else 0.6  # back off quickly, open up slowly
+            follow = previous + (1.0 - np.exp(-Settings.TIMESTEP_CONTROL / tau)) * (target - previous)
+            if follow < 0.02 and target == 0.0:
+                follow = 0.0
+        self._follow_weight = follow
+        self._last_spare_room = float(spare)
+
+        # --- collision box: measured spread only (physical limits only act through `follow`), and
+        # never so wide that it blocks the opponent's wider side
+        b_lo, b_hi = table._borders(pred["s"])
+        free = np.maximum(b_hi - pred["d"], pred["d"] - b_lo) - needed
+        sigma_box = np.minimum(pred["sigma_d_measured"], np.maximum(free, 0.0) / max(k_sigma, 1e-6))
+        prediction = np.column_stack([traj[:, :3], np.full(len(traj), follow), traj[:, 3], sigma_box])
+        self.opponent_predictions = prediction[None].astype(np.float32)
+
+        # status for log / web page, with hysteresis
+        was = getattr(self, "_overtake_locked", None)
+        locked = follow > (0.3 if was else 0.7)
+        if locked != was:
+            print(f"[opponent LUT] t={table.time:.1f}s "
+                  + ("FOLLOWING (not enough room for the uncertainty)" if locked else "FREE to overtake")
+                  + f" | spare room {spare:+.2f} m, inflation {table.inflation:.1f}")
+            self._overtake_locked = locked
+
+    def _lut_observation(self):
+        """Latest LiDAR sighting of the opponent as (table time, xy, velocity), or None.
+
+        Single-opponent baseline: remember the last fresh tracker observation. If the tracker loses
+        the opponent (occlusion, narrow corridor), predictions continue from that observation,
+        propagated through the table, for up to OPPONENT_LOOKUP_TABLE_MEMORY_S.
+        """
+        table, tracker = self.opponent_lookup_table, self.opponent_tracker
+        if table is None:
+            return None
+        if bool(getattr(Settings, "EGO_KNOWS_OPPONENT_GT", False)):
+            tracks = getattr(self, "_gt_opponent_tracks", None) or []
+        elif tracker is not None:
+            tracks = tracker.get_tracks()
+        else:
+            return None
+        fresh = [t for t in tracks if t.hits >= table.min_track_hits and t.missed == 0]
+        if fresh:
+            best = max(fresh, key=lambda t: t.hits)
+            self._lut_last_obs = (table.time, np.array(best.position_global, dtype=np.float64),
+                                  np.array(best.velocity_global, dtype=np.float64))
+        last = getattr(self, "_lut_last_obs", None)
+        memory_s = float(getattr(Settings, "OPPONENT_LOOKUP_TABLE_MEMORY_S", 3.0))
+        if last is None or table.time - last[0] > memory_s:
+            return None
+        return last
+
+    def _lut_render_prediction(self) -> np.ndarray:
+        """Lookup-table estimate of the opponent over the next OPPONENT_LOOKUP_TABLE_RENDER_HORIZON_S
+        for the renderer: rows [x, y, radius_m, alpha, x_pred, y_pred]. radius = lateral uncertainty
+        (driver spread + LiDAR error); alpha falls with uncertainty. Empty if nothing to predict."""
+        empty = np.zeros((0, 6), dtype=np.float32)
+        last = self._lut_observation()
+        if last is None:
+            return empty
+        obs_time, obs_xy, obs_vel = last
+        table = self.opponent_lookup_table
+        horizon = float(getattr(Settings, "OPPONENT_LOOKUP_TABLE_RENDER_HORIZON_S", 2.0))
+        dt = 0.1
+        traj, pred = table.predict_for_planner(
+            obs_xy, obs_vel, int(round(horizon / dt)), dt,
+            elapsed_s=table.time - obs_time, total_sigma=True,
+        )
+        # Circle = lateral range the opponent may be in: follows the track width where the physical
+        # worst case applies, so its centre can differ from the predicted position (centre dot).
+        lo, hi = pred["region_lo"], pred["region_hi"]
+        centre = table.sd_to_xy(pred["s"], 0.5 * (lo + hi))
+        radius = np.maximum(0.5 * (hi - lo), 0.05)
+        # Opacity ~ probability density (1 / area), so along-track uncertainty shows up here: wide,
+        # uncertain circles become a faint haze. sigma 0.1 m -> 0.85, 0.3 m -> 0.09.
+        area = np.maximum(traj[:, 3] * traj[:, 4], 1e-6)
+        alpha = np.clip(0.85 * 0.1 ** 2 / area, 0.03, 0.85)
+        return np.column_stack([centre, radius, alpha, traj[:, :2]]).astype(np.float32)
+
+    @staticmethod
+    def _opponent_gt_tracks(car_states):
+        """Simulator ground truth of the opponents in the tracker's track format (always 'seen')."""
+        tracks = []
+        for i, cs in enumerate(car_states[1:]):
+            cs = np.asarray(cs, dtype=np.float64)
+            th = cs[POSE_THETA_IDX]
+            vx, vy = cs[LINEAR_VEL_X_IDX], cs[LINEAR_VEL_Y_IDX]
+            tracks.append(SimpleNamespace(
+                track_id=i, hits=10**9, missed=0,
+                position_global=cs[[POSE_X_IDX, POSE_Y_IDX]],
+                velocity_global=np.array([np.cos(th) * vx - np.sin(th) * vy, np.sin(th) * vx + np.cos(th) * vy]),
+            ))
+        return tracks
+
+    def _update_opponent_lookup_table(self, observation):
+        use_gt = bool(getattr(Settings, "EGO_KNOWS_OPPONENT_GT", False))
+        if not (self.is_ego and (self.opponent_tracker is not None or use_gt)
+                and getattr(Settings, "OPPONENT_LOOKUP_TABLE_ENABLED", False)):
+            return
+        if self.opponent_lookup_table is None:
+            opp_params = VehicleParameters(car_parameter_file_for_agent(is_ego=False))
+            margin = float(getattr(Settings, "OPPONENT_LOOKUP_TABLE_ACCEL_MARGIN", 1.2))
+            grip = opp_params.mu * opp_params.g  # cornering; braking / accelerating is also limited by the motor
+            drive = min(grip, max(opp_params.a_max, -opp_params.a_min))
+            self._opponent_length = float(opp_params.length)
+            self.opponent_lookup_table = OpponentLookupTable(
+                self.waypoint_utils.waypoints,
+                new_pass_gap_s=float(getattr(Settings, "OPPONENT_LOOKUP_TABLE_NEW_PASS_GAP_S", 2.0)),
+                # ground truth has no LiDAR measurement error
+                measurement_std_m=0.0 if use_gt else 0.08,
+                # worst case where the table has < 2 laps
+                accel_limit=margin * grip,
+                drive_limit=margin * drive,
+                speed_limit=opp_params.v_max,
+                car_width=opp_params.width,
+                velocity_error=0.05 if use_gt else float(
+                    getattr(Settings, "OPPONENT_LOOKUP_TABLE_VELOCITY_ERROR", 0.8)),
+            )
+        env_state = observation.get("env_state") or {}
+        car_states = env_state.get("car_states") or []
+        # EGO_KNOWS_OPPONENT_GT: feed the table the true opponent state instead of LiDAR tracks
+        # (isolates detector problems from predictor problems). Otherwise ground truth is only
+        # logged next to each detection for offline evaluation.
+        self._gt_opponent_tracks = self._opponent_gt_tracks(car_states) if use_gt else None
+        gt = [np.asarray(cs)[[POSE_X_IDX, POSE_Y_IDX, LINEAR_VEL_X_IDX]] for cs in car_states[1:]]
+        self.opponent_lookup_table.update(
+            Settings.TIMESTEP_CONTROL,
+            self._gt_opponent_tracks if use_gt else self.opponent_tracker.get_tracks(),
+            ground_truth_states=gt,
+            ego_xy=np.asarray(self.car_state)[[POSE_X_IDX, POSE_Y_IDX]],
+        )
+
+    def _update_opponent_live_plot(self):
+        """Every OPPONENT_LIVE_PLOT_EVERY_S of race time: send the lookup table to the live plot window."""
+        table = self.opponent_lookup_table
+        if not (getattr(Settings, "OPPONENT_LIVE_PLOT", False) and self.is_ego and table is not None):
+            return
+        every = float(getattr(Settings, "OPPONENT_LIVE_PLOT_EVERY_S", 2.0))
+        if table.time - getattr(self, "_live_plot_last_t", -np.inf) < every:
+            return
+        self._live_plot_last_t = table.time
+        if getattr(self, "_live_plot", None) is None:
+            from utilities.opponent_live_plot import OpponentLivePlot, live_plot_path
+            self._live_plot = OpponentLivePlot(live_plot_path())
+        if not self._live_plot.alive:
+            return
+        from utilities.opponent_live_plot import snapshot
+        last = self._lut_observation()
+        follow = getattr(self, "_follow_weight", None)
+        status = {} if follow is None else {
+            "follow": float(follow), "locked": bool(getattr(self, "_overtake_locked", False)),
+            "spare": float(getattr(self, "_last_spare_room", np.nan))}
+        try:
+            self._live_plot.send(snapshot(table, None if last is None else last[1:], status))
+        except Exception as exc:  # the plot must never stop the race
+            print(f"[opponent live plot] update failed: {exc!r}")
+
+    def _save_opponent_lookup_table(self):
+        if self.opponent_lookup_table is None:
+            return
+        if self.recorder is not None and getattr(self.recorder, "csv_filepath", None):
+            path = os.path.splitext(self.recorder.csv_filepath)[0] + "_opponent_lut.npz"
+        else:
+            os.makedirs(Settings.RECORDING_FOLDER, exist_ok=True)
+            path = os.path.join(Settings.RECORDING_FOLDER, "opponent_lut.npz")
+        self.opponent_lookup_table.save(path)
+        print(f"Opponent lookup table saved to {path}")
+        print("Opponent reliability:", self.opponent_lookup_table.reliability())
 
     def set_waypoints(self):
         """Backward-compatible entry point for waypoint refresh."""
@@ -817,13 +1103,22 @@ class CarSystem:
             label_dict[f"reward: {name}"] = float(value)
         label_dict["reward: total"] = float(self.reward)
         self.render_utils.set_label_dict(label_dict)
+        
+        next_waypoints = self.waypoint_utils.next_waypoints[:, (WP_X_IDX, WP_Y_IDX)]
+
+        
+        if self.is_ego and self.opponent_predictions is not None:
+                    predicted_points = np.asarray(self.opponent_predictions)[:, :, :2].reshape(-1, 2)
+                    # next_waypoints = np.concatenate([next_waypoints, predicted_points], axis=0)
+        
+        
 
         virtual_opponent_poses = get_virtual_opponent_poses_for_render(self)
         if virtual_opponent_poses is None:
             virtual_opponent_poses = np.empty((0, 3), dtype=np.float32)
         self.render_utils.update(
             lidar_points=self.lidar_utils.processed_points_map_coordinates,
-            next_waypoints=self.waypoint_utils.next_waypoints[:, (WP_X_IDX, WP_Y_IDX)],
+            next_waypoints=next_waypoints,
             next_waypoints_polynomial=polynomial_raceline,
             next_waypoints_alternative=(
                 self.waypoint_utils_alternative.next_waypoints[:, (WP_X_IDX, WP_Y_IDX)]
@@ -840,7 +1135,14 @@ class CarSystem:
                 if self.opponent_tracker is not None
                 else None
             ),
+            # empty array (not None) clears a stale prediction from the screen
+            opponent_trajectory=(predicted_points if self.is_ego and self.opponent_predictions is not None
+                                 else np.zeros((0, 2), dtype=np.float32)),
+            opponent_lut_prediction=(self._lut_render_prediction() if self.is_ego and Settings.RENDER_MODE is not None
+                                     else None),
         )
+
+        
 
     # -------------------------------------------------------------------------
     # Post-control logging and integrations
@@ -966,6 +1268,9 @@ class CarSystem:
             self.planner.on_simulation_end(collision=collision)
 
         self._simulation_ended = True
+        self._save_opponent_lookup_table()
+        if getattr(self, "_live_plot", None) is not None:
+            self._live_plot.close()  # the window keeps the last plot until it is closed
         if self.recorder is None:
             return
 

@@ -72,6 +72,12 @@
       border-color: #d9b3e8;
     }
 
+    a.topbar-toggle {
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+    }
+
     .topbar-toggle {
       border: 1px solid rgba(255, 255, 255, 0.45);
       border-radius: 6px;
@@ -559,6 +565,8 @@
           reward plots</button>
         <button id="toggle-sac-metrics" type="button" class="topbar-toggle" aria-pressed="false">Training
           metrics</button>
+        <a id="open-opponent-plot" class="topbar-toggle" href="/opponent-plot" target="_blank" rel="noopener"
+          title="Opponent lookup table: observed history, estimate and uncertainty (needs --OPPONENT_LIVE_PLOT True)">Opponent plot</a>
       </div>
     </div>
     <canvas id="view"></canvas>
@@ -3251,7 +3259,38 @@
           drawTrajectories(data, color, w, cx, cy);
         } else if (kind === "poses") {
           drawVirtualOpponents(data, color, cx, cy, style.size);
+        } else if (kind === "uncertain_points") {
+          drawUncertainPoints(data, spec.color, cx, cy);
         }
+      }
+    }
+
+    // Rows [x, y, radius_m, alpha]: translucent circles whose radius (metres, zoom-scaled) and
+    // opacity encode uncertainty, e.g. the opponent lookup-table prediction (1-sigma radius).
+    // Drawn far-to-near so the confident near-term points stay on top; small solid-ish centre
+    // dots keep the predicted path readable.
+    function drawUncertainPoints(rows, rgbArr, cx, cy) {
+      if (!Array.isArray(rows) || rows.length === 0) return;
+      const c = Array.isArray(rgbArr) && rgbArr.length >= 3 ? rgbArr : [255, 120, 0];
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const p = rows[i];
+        if (!Array.isArray(p) || p.length < 4) continue;
+        const [sx, sy] = worldToScreen(p[0], p[1], cx, cy);
+        const a = Math.min(1, Math.max(0, Number(p[3])));
+        ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, Math.max(2.0, Number(p[2]) * zoom), 0, Math.PI * 2);
+        ctx.fill();
+        // thin outline keeps the extent of faint (uncertain) circles visible
+        ctx.strokeStyle = `rgba(${c[0]},${c[1]},${c[2]},${Math.min(0.55, a + 0.15)})`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${Math.min(1, a + 0.3)})`;
+        // dot = predicted position (may differ from the circle's centre)
+        const [dx, dy] = p.length >= 6 ? worldToScreen(p[4], p[5], cx, cy) : [sx, sy];
+        ctx.beginPath();
+        ctx.arc(dx, dy, 1.5, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 

@@ -34,6 +34,8 @@ LAYER_HISTORY_PRIOR = "history_prior"
 LAYER_HISTORY_PRIOR_FULL = "history_prior_full"
 LAYER_MPC_ROLLOUTS = "mpc.rollouts"
 LAYER_MPC_OPTIMAL = "mpc.optimal"
+LAYER_OPPONENT_TRAJECTORY = "opponent_trajectory"
+LAYER_OPPONENT_LUT_PREDICTION = "opponent_lut_prediction"
 LAYER_STEERING_ARROW = "steering_arrow"
 LAYER_EMERGENCY_SLOWDOWN = "emergency_slowdown"
 
@@ -172,6 +174,12 @@ def _serialize_layer_data(kind: str, data: Any, style: Dict[str, Any]) -> Any:
         return to_pose_points(data)
     if kind == "trajectories":
         return to_trajectory_list(data)
+    if kind == "uncertain_points":
+        arr = np.asarray(data, dtype=np.float64) if data is not None else np.zeros((0, 4))
+        if arr.ndim != 2:
+            arr = arr.reshape(-1, 4)
+        arr = arr[np.all(np.isfinite(arr), axis=1)]
+        return [[float(v) for v in row] for row in arr] if len(arr) else None
     if kind == "polyline":
         # Either a single polyline (Nx2) or list of polylines / (2,N,2) borders.
         lines = to_track_border_lines(data)
@@ -321,6 +329,9 @@ class PygameLayerDrawer:
                     draw_line(data, color, width)
             elif kind == "trajectories" and draw_trajectories is not None:
                 draw_trajectories(data, color, width)
+            elif kind == "uncertain_points" and draw_points is not None and isinstance(data, list):
+                # pygame fallback: plain dots (size/opacity encoding is web-only)
+                draw_points([row[4:6] if len(row) >= 6 else row[:2] for row in data], color, radius)
             elif kind == "poses" and draw_car is not None and isinstance(data, list):
                 # style.size is [width, length] in meters, matching the web client.
                 size = style.get("size")

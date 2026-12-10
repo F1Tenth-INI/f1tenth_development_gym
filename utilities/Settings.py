@@ -73,6 +73,17 @@ class Settings():
     OPPONENTS_CONTROLLER = 'pp'
     OPPONENTS_VEL_FACTOR = 0.6
     OPPONENTS_GET_WAYPOINTS_FROM_MPC = False
+    # Erratic opponents (testing opponent predictors): OU noise on speed factor and steering. 0 = off.
+    OPPONENTS_ERRATIC_SPEED_STD = 0.0   # relative std of the opponent's speed factor (e.g. 0.15 = ±15 %)
+    OPPONENTS_ERRATIC_SPEED_TAU = 4.0   # s, correlation time of the speed drift
+    OPPONENTS_ERRATIC_STEER_STD = 0.0   # rad, std of the steering offset
+    OPPONENTS_ERRATIC_STEER_TAU = 0.5   # s, correlation time of the steering offset
+    OPPONENTS_ERRATIC_SEED = 0
+    # Part of the lap where the opponent is erratic, as fractions of the raceline length (reliable elsewhere).
+    # 0.5 -> 1.0: second half; 0.0 -> 1.0: whole track; start > end wraps over the start line (e.g. 0.75 -> 0.25).
+    OPPONENTS_ERRATIC_TRACK_START = 0.5
+    OPPONENTS_ERRATIC_TRACK_END = 1.0
+    OPPONENTS_ERRATIC_TRACK_FADE_M = 2.0  # m, fade in / out at the ends of that part (no steering jump)
     OPPONENTS_SIMULATE_LIDAR = False  # If False, only ego runs lidar; opponents get max-range placeholder scans.
 
     # Virtual opponents: lightweight lidar occluders replaying recorded trajectories (no physics).
@@ -118,6 +129,28 @@ class Settings():
     OPPONENT_TRACKER_MAX_MISSED = 12          # drop a track after this many missed updates
     OPPONENT_TRACKER_MAX_SPEED = 10.0         # m/s, cap on the tracked opponent speed
     OPPONENT_TRACKER_HISTORY_LEN = 25         # closest-opponent frames remembered for the policy
+    # Baseline opponent model: lap-indexed lookup table of LiDAR-tracked opponent states (needs OPPONENT_TRACKER_ENABLED).
+    OPPONENT_LOOKUP_TABLE_ENABLED = False
+    OPPONENT_LOOKUP_TABLE_NEW_PASS_GAP_S = 2.0  # s without observation in a bin before the next sample counts as a new lap
+    # Opponent predictions fed to the MPC: 'pure_pursuit' (pp_predictor, uses sim ground truth) or
+    # 'lookup_table' (LiDAR-only, needs OPPONENT_TRACKER_ENABLED + OPPONENT_LOOKUP_TABLE_ENABLED).
+    OPPONENT_PREDICTION_SOURCE = 'pure_pursuit'
+    # Overtaking is decided by the uncertainty: the car follows unless a passing car fits beside where the opponent may be
+    OPPONENT_OVERTAKE_SAFETY_GAP = 0.10                # m, gap between the cars on top of 3 sigma / the physical limits
+    OPPONENT_OVERTAKE_CHECK_HORIZON_S = 4.0            # s, a pass must be finished within this time, with the same side open until then
+    OPPONENT_OVERTAKE_SPEED_FACTOR = 0.9               # expected ego speed while passing = this * raceline speed
+    OPPONENT_OVERTAKE_FADE_M = 0.15                    # m of spare room over which following fades out (1 -> 0)
+    OPPONENT_LOOKUP_TABLE_MEMORY_S = 3.0               # keep predicting from the last LiDAR sighting for this long
+    # Where the table has < 2 laps, the uncertainty is what the opponent can physically do without crashing (grip, corner speeds, track width)
+    OPPONENT_LOOKUP_TABLE_ACCEL_MARGIN = 1.2           # factor on the opponent's grip (mu*g) and motor / brake limit (recordings peak at ~1.2 * mu*g)
+    OPPONENT_LOOKUP_TABLE_VELOCITY_ERROR = 0.8         # m/s, bound on the LiDAR velocity error (~99th percentile)
+    OPPONENT_LIVE_PLOT = False                         # plot of the opponent's history, our estimate and its uncertainty: web renderer /opponent-plot (menu), a picture file, and a window if there is a display
+    OPPONENT_LIVE_PLOT_FILE = None                     # picture of that plot; None = RECORDING_FOLDER/opponent_live_plot.png
+    OPPONENT_LIVE_PLOT_EVERY_S = 2.0                   # s of race time between updates of that window
+    OPPONENT_LOOKUP_TABLE_RENDER_HORIZON_S = 2.0       # rendered lookup-table estimate of the opponent (orange circles)
+    EGO_KNOWS_OPPONENT_GT = False                      # True: feed the lookup table / predictor the simulator's true opponent
+                                                       # state instead of LiDAR detections (tests the predictor without the detector)
+    OPPONENT_LATERAL_SIGMA_MARGIN = 3.0                # RPGD: extra lateral clearance = this * opponent's lateral spread (0 = off)
     
     # Stop sim / recording after N completed laps (None = use SIMULATION_LENGTH only).
     STOP_AFTER_N_LAPS = None

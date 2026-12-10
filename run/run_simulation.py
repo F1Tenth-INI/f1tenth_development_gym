@@ -16,9 +16,9 @@ from utilities.Settings import Settings
 from utilities.car_system import CarSystem
 from utilities.random_obstacle_creator import RandomObstacleCreator
 from utilities.car_files.vehicle_parameters import VehicleParameters
-from utilities.waypoint_utils import WP_X_IDX, WP_Y_IDX, WP_PSI_IDX
+from utilities.waypoint_utils import WP_S_IDX, WP_X_IDX, WP_Y_IDX, WP_PSI_IDX
 from utilities.state_utilities import (
-    STATE_VARIABLES, POSE_X_IDX, POSE_Y_IDX, POSE_THETA_IDX, POSE_THETA_SIN_IDX, POSE_THETA_COS_IDX, LINEAR_VEL_X_IDX, ANGULAR_VEL_Z_IDX,
+    STATE_VARIABLES, POSE_X_IDX, POSE_Y_IDX, POSE_THETA_IDX, POSE_THETA_SIN_IDX, POSE_THETA_COS_IDX, LINEAR_VEL_X_IDX, ANGULAR_VEL_Z_IDX, STEERING_ANGLE_IDX,
     )
 from utilities.Exceptions import CarCrashException
 from utilities.screen_utils import ScreenUtils
@@ -179,6 +179,10 @@ class RacingSimulation:
         if not Settings.BLANK_MAP:
             self.renderer.update_map(map_path, map_ext)
 
+        if self.renderer_backend == "web" and bool(getattr(Settings, "OPPONENT_LIVE_PLOT", False)):
+            from utilities.opponent_live_plot import live_plot_path
+            self.renderer.set_opponent_plot_path(live_plot_path())
+
 
     def setup_gym_environment(self):
         racetrack = os.path.join(Settings.MAP_PATH,Settings.MAP_NAME)
@@ -216,6 +220,8 @@ class RacingSimulation:
         
         # First planner settings
         driver = CarSystem(Settings.CONTROLLER, recorder_dict=recording_dict)
+        driver.is_ego = True
+
         
         # Explicitly start recorder since ROS_BRIDGE might be True by default
         if driver.recorder is not None:
@@ -528,13 +534,65 @@ class RacingSimulation:
             driver.car_state_noiseless = car_state_clean
 
             observation = self.build_driver_observation(index, car_state=car_state)
+            erratic = index > 0 and self._erratic_enabled()
+            if erratic:
+                self._erratic_pre_control(index, driver)
             angular_control, translational_control = driver.process_observation(observation)
+            if erratic:
+                angular_control = angular_control + self._erratic_gain[index] * self._erratic_state[index][1]
             self.agent_controls.append([angular_control, translational_control ])
 
         self._update_history_forger_post_control()
 
         # shape: [number_of_drivers, 2]
         return self.agent_controls
+
+    # ------------------------------------------------------------------ #
+    # Erratic opponents (for testing opponent predictors): Ornstein-Uhlenbeck noise on the
+    # opponent's speed factor (slow drift, lap-to-lap pace changes) and on its steering
+    # (lateral line variation). Off unless OPPONENTS_ERRATIC_* std > 0.
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _erratic_enabled():
+        return (getattr(Settings, "OPPONENTS_ERRATIC_SPEED_STD", 0.0) > 0.0
+                or getattr(Settings, "OPPONENTS_ERRATIC_STEER_STD", 0.0) > 0.0)
+
+    def _erratic_pre_control(self, index, driver):
+        if not hasattr(self, "_erratic_state"):
+            self._erratic_state = {}
+            self._erratic_gain = {}
+            self._erratic_rng = np.random.default_rng(getattr(Settings, "OPPONENTS_ERRATIC_SEED", 0))
+        if index not in self._erratic_state:
+            self._erratic_state[index] = np.zeros(2)  # [relative speed offset, steering offset]
+            driver._erratic_base_vel_factor = driver.planner.waypoint_velocity_factor
+        dt = Settings.TIMESTEP_CONTROL
+        x = self._erratic_state[index]
+        for k, (std, tau) in enumerate((
+            (Settings.OPPONENTS_ERRATIC_SPEED_STD, Settings.OPPONENTS_ERRATIC_SPEED_TAU),
+            (Settings.OPPONENTS_ERRATIC_STEER_STD, Settings.OPPONENTS_ERRATIC_STEER_TAU),
+        )):
+            x[k] += -x[k] * dt / tau + std * np.sqrt(2.0 * dt / tau) * self._erratic_rng.standard_normal()
+        # the noise keeps evolving everywhere, it only takes effect in the erratic part of the track
+        gain = self._erratic_gain[index] = self._erratic_track_gain(driver)
+        driver.planner.waypoint_velocity_factor = driver._erratic_base_vel_factor * max(0.2, 1.0 + gain * x[0])
+
+    @staticmethod
+    def _erratic_track_gain(driver) -> float:
+        """1 inside the erratic part of the track, 0 outside, linear fade just inside its ends."""
+        start = float(Settings.OPPONENTS_ERRATIC_TRACK_START)
+        end = float(Settings.OPPONENTS_ERRATIC_TRACK_END)
+        if end - start >= 1.0:
+            return 1.0  # whole track
+        wp = driver.waypoint_utils.waypoints
+        xy = np.asarray(driver.car_state_noiseless)[[POSE_X_IDX, POSE_Y_IDX]]
+        i = int(np.argmin(np.sum((wp[:, [WP_X_IDX, WP_Y_IDX]] - xy) ** 2, axis=1)))
+        length = float(wp[-1, WP_S_IDX] + np.hypot(*(wp[0, [WP_X_IDX, WP_Y_IDX]] - wp[-1, [WP_X_IDX, WP_Y_IDX]])))
+        section = ((end - start) % 1.0) * length
+        into = (float(wp[i, WP_S_IDX]) - start * length) % length  # distance into the erratic part
+        if into >= section:
+            return 0.0
+        fade = max(float(Settings.OPPONENTS_ERRATIC_TRACK_FADE_M), 1e-6)
+        return float(np.clip(min(into, section - into) / fade, 0.0, 1.0))
 
     def _update_history_forger_pre_control(self):
         """Feed control history to history-forger before planner updates."""
@@ -845,7 +903,35 @@ class RacingSimulation:
             self.handle_done()
 
 
+    def _log_episode_end(self):
+        """One line per episode end with its reason (wall vs. opponent collision, track exit, ...)."""
+        ego = self.drivers[0]
+        obs = ego.driver_observation or {}
+        term = obs.get("episode_termination") or {}
+        state = np.asarray(ego.car_state) if ego.car_state is not None else None
+        opp_dist = None
+        if state is not None and self.number_of_drivers > 1:
+            others = [np.asarray(a.state) for a in self.world_sim.agents[1:]]
+            opp_dist = min(float(np.hypot(o[POSE_X_IDX] - state[POSE_X_IDX], o[POSE_Y_IDX] - state[POSE_Y_IDX]))
+                           for o in others)
+        if term.get("collision") or obs.get("collision"):
+            reason = "collision_opponent" if opp_dist is not None and opp_dist < 0.7 else "collision_wall"
+        else:
+            reason = next((k for k in ("leave_track", "spinning", "stuck", "virtual_opponent_collision",
+                                       "episode_length_reached", "terminated", "interrupted") if term.get(k)), "other")
+        wpu = ego.waypoint_utils
+        frenet = getattr(wpu, "frenet_coordinates", None)
+        s_pos = float(frenet[0]) if frenet is not None else float("nan")
+        d_pos = float(frenet[1]) if frenet is not None else float("nan")
+        speed = float(state[LINEAR_VEL_X_IDX]) if state is not None else float("nan")
+        steer = float(state[STEERING_ANGLE_IDX]) if state is not None else float("nan")
+        print(f"[episode end] t={self.sim_time:.2f}s reason={reason} s={s_pos:.1f} d={d_pos:+.2f} "
+              f"v={speed:.2f} steer={steer:+.2f} opp_dist={opp_dist if opp_dist is None else round(opp_dist, 2)}",
+              flush=True)
+        self._last_episode_end_reason = reason
+
     def handle_done(self):
+        self._log_episode_end()
         if Settings.RESET_ON_DONE:
             self.reset()
         else:

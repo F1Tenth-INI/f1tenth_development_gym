@@ -18,7 +18,9 @@ from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Tuple
 import numpy as np
 
 Lifetime = Literal["static", "dynamic"]
-Kind = Literal["points", "polyline", "trajectories", "poses", "sprite", "labels"]
+# "uncertain_points": rows [x, y, radius_m, alpha(, dot_x, dot_y)] -> circles whose size/opacity show uncertainty;
+# the centre dot is drawn at (dot_x, dot_y) if given.
+Kind = Literal["points", "polyline", "trajectories", "poses", "sprite", "labels", "uncertain_points"]
 
 
 @dataclass

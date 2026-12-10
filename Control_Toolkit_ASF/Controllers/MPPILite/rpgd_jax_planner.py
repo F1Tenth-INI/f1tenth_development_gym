@@ -14,6 +14,9 @@ from utilities.state_utilities import (
 )
 from sim.f110_sim.envs.car_model_jax import (car_steps_sequential_jax)
 from Control_Toolkit_ASF.Controllers.MPPILite.shared_cost_jax import cost_function_sequence_jax, load_wall_map
+from Control_Toolkit_ASF.Controllers.MPPILite.opponent_cost_jax import (
+    opponent_cost_sequence_jax, prepare_opponent_predictions,
+)
 
 # Configure JAX for optimal GPU usage
 jax.config.update('jax_enable_x64', False)  # Use 32-bit for better GPU performance
@@ -227,7 +230,8 @@ class RPGDPlanner(template_planner):
             w=self.cost_weights, wall_map=self.wall_map,
             gradient_steps=self.gradient_steps,
             adam_m=dummy_adam_m, adam_v=dummy_adam_v, adam_step=0,
-            state_history=dummy_state_history, control_history=dummy_control_history
+            state_history=dummy_state_history, control_history=dummy_control_history,
+            opponent_predictions=prepare_opponent_predictions(None, self.horizon)
         )
         if not self.quiet:
             print(f"JAX functions compiled and ready for execution on {self.default_device}!")
@@ -237,6 +241,8 @@ class RPGDPlanner(template_planner):
         with jax.default_device(self.default_device):
             s = jnp.array(self.get_car_state(controller_observation), dtype=jnp.float32)
             waypoints = jnp.array(controller_observation["next_waypoints"], dtype=jnp.float32)
+            opponent_predictions = prepare_opponent_predictions(
+                controller_observation.get("opponent_predictions"), self.horizon)
 
             # imu_x = controller_observation["sensors"]["imu"]["imu_a_x"]
             # imu_y = controller_observation["sensors"]["imu"]["imu_a_y"]
@@ -264,7 +270,8 @@ class RPGDPlanner(template_planner):
                 w=self.cost_weights, wall_map=self.wall_map,
                 gradient_steps=self.gradient_steps,
                 adam_m=self.adam_m, adam_v=self.adam_v, adam_step=self.adam_step,
-                state_history=self.state_history, control_history=self.control_history
+                state_history=self.state_history, control_history=self.control_history,
+                opponent_predictions=opponent_predictions
             )
             
             # Update Adam states
@@ -585,7 +592,8 @@ def rpgd_process_observation_jax(state, Q_batch_sequence, batch_size, horizon, c
                                w=None, wall_map=None,
                                gradient_steps=5,
                                adam_m=None, adam_v=None, adam_step=0,
-                               state_history=None, control_history=None):
+                               state_history=None, control_history=None,
+                               opponent_predictions=None):  # (n_opponents, horizon, columns)
     """
     RPGD Step 2: Gradient optimization - SIMPLIFIED to match original exactly
     NO interpolation (period_interpolation_inducing_points: 1 means no interpolation)
@@ -616,6 +624,7 @@ def rpgd_process_observation_jax(state, Q_batch_sequence, batch_size, horizon, c
         trajectory = car_steps_sequential_jax(state, Q_full, car_params, T_CONTROL, horizon=horizon, model_type=MODEL_TYPE, state_history=state_history, control_history=control_history)
         # Compute cost
         costs = cost_function_sequence_jax(trajectory, Q_full, waypoints, w, wall_map)
+        costs += opponent_cost_sequence_jax(trajectory, opponent_predictions)
         return jnp.sum(costs)
     
     def gradient_step(carry, step_idx):
@@ -654,6 +663,7 @@ def rpgd_process_observation_jax(state, Q_batch_sequence, batch_size, horizon, c
     def evaluation_cost_fn(Q_plan):
         trajectory = car_steps_sequential_jax(state, Q_plan, car_params, T_CONTROL, horizon=horizon, model_type=MODEL_TYPE, state_history=state_history, control_history=control_history)
         costs = cost_function_sequence_jax(trajectory, Q_plan, waypoints, w, wall_map)
+        costs += opponent_cost_sequence_jax(trajectory, opponent_predictions)
         return jnp.sum(costs)
     
     final_costs = jax.vmap(evaluation_cost_fn)(Q_final)

@@ -1082,6 +1082,33 @@ HTML_PAGE = """<!doctype html>
 </html>
 """
 
+# Opponent live plot (utilities/opponent_live_plot.py): reloads the picture every 2 s.
+OPPONENT_PLOT_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opponent plot</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 12px 16px; font: 14px system-ui, sans-serif; background: #fff; color: #222; }
+  @media (prefers-color-scheme: dark) { body { background: #111; color: #ddd; } img { background: #fff; } }
+  img { display: block; width: 100%; max-width: 1100px; height: auto; border-radius: 4px; }
+  #info { margin: 0 0 8px; opacity: 0.75; }
+</style></head>
+<body>
+<p id="info">Waiting for the first update (enable with --OPPONENT_LIVE_PLOT True)...</p>
+<img id="plot" alt="Opponent lookup table: observed history, estimate and uncertainty">
+<script>
+  const img = document.getElementById("plot"), info = document.getElementById("info");
+  function load() {
+    const next = new Image();
+    next.onload = () => { img.src = next.src; info.textContent = "Updated " + new Date().toLocaleTimeString() + " (refreshes every 2 s)"; };
+    next.onerror = () => { info.textContent = "No plot yet: the simulation needs --OPPONENT_LIVE_PLOT True and a sighting of the opponent."; };
+    next.src = "/opponent-plot.png?t=" + Date.now();
+  }
+  load(); setInterval(load, 2000);
+</script>
+</body></html>
+"""
+
 WEB_RENDERER_DIR = Path(__file__).resolve().parent / "WebRenderer"
 WEB_RENDERER_HTML_PATH = WEB_RENDERER_DIR / "index.html"
 
@@ -1137,6 +1164,7 @@ class WebEnvRenderer:
         self._sim_time_rate = 1.0
         self._control_dt, self._control_hz, self._max_sim_frequency = self._read_control_timing()
         self._frame_id = 0
+        self._opponent_plot_path: Optional[str] = None  # see set_opponent_plot_path
         self._static_overlay: Dict[str, Any] = {}
         self._static_overlay_keys = {
             "waypoints",
@@ -1351,6 +1379,33 @@ class WebEnvRenderer:
                     self._write_body(body)
                     return
 
+                if path == "/opponent-plot":
+                    body = OPPONENT_PLOT_PAGE.encode("utf-8")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self._write_body(body)
+                    return
+
+                if path == "/opponent-plot.png":
+                    with renderer._lock:
+                        plot_path = renderer._opponent_plot_path
+                    try:
+                        with open(plot_path, "rb") as f:
+                            body = f.read()
+                    except (TypeError, OSError):
+                        self.send_response(HTTPStatus.NOT_FOUND)
+                        self.end_headers()
+                        return
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self._write_body(body)
+                    return
+
                 if path == "/viewer-heartbeat":
                     viewer_id = query.get("viewer_id", [""])[0].strip()
                     now = time.time()
@@ -1399,6 +1454,11 @@ class WebEnvRenderer:
         )
         if self.auto_open_browser:
             threading.Thread(target=self._autolaunch_on_startup_once, daemon=True).start()
+
+    def set_opponent_plot_path(self, path: Optional[str]) -> None:
+        """Picture of the opponent live plot, served at /opponent-plot(.png)."""
+        with self._lock:
+            self._opponent_plot_path = path
 
     def _prune_inactive_viewers_locked(self, now_s: Optional[float] = None):
         now_s = time.time() if now_s is None else now_s
