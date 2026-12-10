@@ -37,7 +37,7 @@ for i in range(2, n - H, every):
     pending = np.repeat(u[i - 2:i], pl.n_sub, axis=0)
     s = pl.plant.rollout(state[i], pending, n_sub=1)[-1].astype(np.float64)
     pl.s_hint = None
-    safe, clear, _ = pl.check(s[GYM_OF_X][None])
+    safe, clear, _ = pl.check(s[GYM_OF_X], np.zeros((0, 2)))
     oks.append(pl.last_cert["ok"].copy())
     rows.append((i, safe, clear, state[i][LINEAR_VEL_X_IDX]))
 rows = np.array(rows, dtype=float).reshape(-1, 4)

@@ -5,7 +5,7 @@ usage (from the gym root): python scripts/mpcc_safety/bench.py <noise> [SETTING=
 - car parameters: yokomo1_sysid_car_parameters.yml for the simulated car and the controller
 - observation noise: <noise> (uniform) on every state
 - start: first raceline waypoint, facing along the raceline (the random start can land outside the track)
-- RECORD=<file.npz> (environment): record the observed car state and the commanded inputs every control step
+- RECORD=<file.npz> (environment): record the true (noise-free) and observed car state and the commanded inputs every control step
 Nothing that reads the map name is imported before bench_run has set it (waypoints would be the default map's).
 """
 import os, sys
@@ -32,11 +32,12 @@ def _cfg(args):
     if os.environ.get("RECORD"):
         from utilities import car_system as _cs
         _po = _cs.CarSystem.process_observation
-        rec = {"t": [], "state": [], "u": []}
+        rec = {"t": [], "state": [], "obs": [], "u": []}
 
         def _rec(self, obs):
             out = _po(self, obs)
-            rec["t"].append(float(self.time)); rec["state"].append(np.asarray(obs["car_state"], dtype=np.float64))
+            rec["t"].append(float(self.time)); rec["obs"].append(np.asarray(obs["car_state"], dtype=np.float64))
+            rec["state"].append(np.asarray(getattr(self, "car_state_noiseless", obs["car_state"]), dtype=np.float64))
             rec["u"].append([float(self.angular_control_calculated), float(self.translational_control_calculated)])
             if len(rec["t"]) % 25 == 0:
                 np.savez(os.environ["RECORD"], **{k: np.asarray(v) for k, v in rec.items()})

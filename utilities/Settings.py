@@ -249,7 +249,9 @@ class Settings():
     MPCC_PROX_INPUT = [10.0, 0.1]     # same for [steering command, accel command]
     MPCC_STATE_FILTER_GAIN = 0.15     # state filter: model prediction corrected towards the measurement by this share. 1: raw measurement
     MPCC_WALL_MARGIN = 0.15           # [m] the plan keeps every car corner this far from the nearest map obstacle (soft)
-    MPCC_CHECK_MARGIN = 0.05          # [m] safety certificate: corners at least this far from obstacles over plan and braking manoeuvre
+    MPCC_CENTER_BORDER_SLACK = -0.05  # [m] the plan keeps the car centre this far past the CSV track borders (negative: inside; run.py ends the episode at +LEAVE_TRACK_SLACK). None: no border constraint
+    MPCC_CHECK_MARGIN = 0.02          # [m] safety certificate: every corner, at every simulator step of plan and braking manoeuvre, more than this from the simulator's obstacle pixels (0: exactly the simulator's collision rule). Robustness to noise and model error
+    MPCC_CERT_PREFIXES = [1.0, 0.75, 0.5, 0.25, 0.0]  # certificate: the plan's first share of stages (0: one stage) followed by a braking manoeuvre, tried longest first; any safe prefix makes the first input safe
     MPCC_MIN_FRICTION = 0.5           # the braking manoeuvre is simulated long enough to stop from v_max at this friction
     MPCC_MANOEUVRES = [               # braking manoeuvres of the certificate: [mode, brake share, steering share(, start brake share, ramp time s)]
         # the brake share ramps from the start share (default: the brake share) to the brake share over the ramp time

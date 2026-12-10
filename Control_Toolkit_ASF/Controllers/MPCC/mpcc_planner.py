@@ -7,8 +7,11 @@ Two separate parts:
 Safety certificate (what a later RL residual would also be filtered by). A plan is safe if, followed
 by at least one of the braking manoeuvres in MPCC_MANOEUVRES (steer along the raceline, hold the
 heading, or a constant-steering arc, each with its own braking share), every car corner stays at least
-MPCC_CHECK_MARGIN from the map's obstacles at every step and the car ends at standstill. This is
-checked on the car model before a command is applied. If the new plan is not safe, the previous plan
+more than MPCC_CHECK_MARGIN from the simulator's obstacle pixels at every simulator step (0: exactly the
+simulator's collision rule, see ``map_dtm``), and the car ends at standstill.
+This is checked on the car model before a command is applied. Only the first input is executed, so it is enough
+that some prefix of the plan (MPCC_CERT_PREFIXES, longest first) followed by a braking manoeuvre is
+safe; the plan then becomes that prefix plus the manoeuvre. If the new plan is not safe, the previous plan
 shifted by one step and extended with the manoeuvre that certified it is driven instead, and if that
 fails too, the first braking manoeuvre that is safe from the current state. Nothing else is required:
 speed, acceleration, slip and heading are free as long as some braking manoeuvre afterwards keeps the
@@ -26,6 +29,8 @@ linearization:
      s.t.  x_0 fixed, linearized dynamics, input bounds, servo rate (simulator clip)
            walls: every corner, at every stage and half a stage earlier, MPCC_WALL_MARGIN from
                   the nearest map obstacle (soft)
+           track borders: the car centre MPCC_CENTER_BORDER_SLACK past the CSV borders d_left / d_right
+                  (soft; run.py ends an episode when the centre leaves them, as in the acados MPC)
            driving style (soft, the plan only; not part of the safety certificate): speed below the
                   braking-consistent speed profile, slip angles, heading within 90 deg of the
                   raceline, reverse speed, forward acceleration <= MPCC_MAX_ACCEL mu g
@@ -78,8 +83,9 @@ from utilities.state_utilities import (
 NX = 7            # state x = [x, y, psi, v_x, v_y, r, delta]
 NU = 2            # input u = [steering command, acceleration command]
 NW = 8            # wall constraints per stage: each car corner at the stage and half a stage earlier
+NB = 2            # track-border constraints per stage: car centre inside the CSV borders, left and right
 NS = 8            # driving-style constraints per stage: heading (2), front and rear slip (2 each), speed, reverse
-NH = NW + NS      # soft constraints per stage
+NH = NW + NB + NS  # soft constraints per stage
 NE = 3 + NH       # error vector: lateral offset, arc length, heading error, soft constraints
 IX_PSI, IX_VX, IX_VY, IX_R, IX_DELTA = 2, 3, 4, 5, 6
 IU_STEER, IU_ACCEL = 0, 1
@@ -159,18 +165,19 @@ def corner_distances(x, dt, sdf, meta, corners):
 
 
 def errors(x, frame, track, corners, prm):
-    """[lateral offset, arc length, heading error, 8 wall residuals, 8 driving-style residuals].
+    """[lateral offset, arc length, heading error, 8 wall residuals, 2 border residuals, 8 style residuals].
 
     ``frame`` = (s_bar, n_bar, kappa) from projecting the linearization point; the raceline point R,
     tangent t and left normal nu are read at s_bar and stay fixed. With d = p - R: lateral offset
     nu'd, arc length s_bar + t'd / (1 - n_bar kappa) (first-order projection). Wall residuals are
-    minus the corners' map distances (<= -margin). Style residuals (<= 0): heading within
+    minus the corners' map distances (<= -margin). Border residuals: n - d_left, -n - d_right at s_bar
+    (<= center border slack). Style residuals (<= 0): heading within
     max_heading of the raceline, front/rear slip within limits in either direction of travel
     (|v_y + l_f r - v_x tan delta| <= tan(a_f) |v_x|, |v_y - l_r r| <= tan(a_r) |v_x|, |v_x| smoothed),
     v_x below speed_factor times the speed profile, reverse speed below v_rev.
     """
     dt, lf, lr, tan_f, tan_r, max_heading, speed_factor, v_rev = prm
-    s_knots, xs, ys, cs, ss, v_prof, sdf, meta = track
+    s_knots, xs, ys, cs, ss, v_prof, sdf, meta, d_left, d_right = track
     L = s_knots[-1]
     s_bar, n_bar, kappa = frame
     s0 = jnp.mod(s_bar, L)
@@ -191,7 +198,8 @@ def errors(x, frame, track, corners, prm):
                        rear - tan_r * speed_abs, -rear - tan_r * speed_abs,
                        vx - speed_factor * jnp.interp(jnp.mod(s, L), s_knots, v_prof),
                        -vx - v_rev])
-    return jnp.concatenate([jnp.stack([n, s, mu]), -corner_distances(x, dt, sdf, meta, corners), style])
+    border = jnp.stack([n - jnp.interp(s0, s_knots, d_left), -n - jnp.interp(s0, s_knots, d_right)])
+    return jnp.concatenate([jnp.stack([n, s, mu]), -corner_distances(x, dt, sdf, meta, corners), border, style])
 
 
 @partial(jax.jit, static_argnames=("corners", "prm"))
@@ -244,23 +252,54 @@ def manoeuvre_input(x, idx, psi0, t, pol, prm, man, sdf, meta):
     return jnp.stack([steer, accel]), i
 
 
+def sim_clearance(x, dtm, meta, corners):
+    """Smallest corner clearance to the simulator's obstacle pixels (``map_dtm``): 0 exactly when the
+    simulator's collision check fires (a corner in an obstacle pixel), otherwise the distance to the
+    nearest obstacle pixel to within the fine grid's resolution. Off the map counts as 0 (the simulator
+    counts it as free)."""
+    cp, sp = jnp.cos(x[IX_PSI]), jnp.sin(x[IX_PSI])
+    out = []
+    for cx, cy in corners:
+        dx = x[0] + cp * cx - sp * cy - meta[0]
+        dy = x[1] + sp * cx + cp * cy - meta[1]
+        col = jnp.floor((dx * meta[2] + dy * meta[3]) / meta[4]).astype(jnp.int32)
+        row = jnp.floor((-dx * meta[3] + dy * meta[2]) / meta[4]).astype(jnp.int32)
+        inside = (row >= 0) & (row < dtm.shape[0]) & (col >= 0) & (col < dtm.shape[1])
+        out.append(jnp.where(inside, dtm[jnp.clip(row, 0, dtm.shape[0] - 1), jnp.clip(col, 0, dtm.shape[1] - 1)], 0.0))
+    return jnp.min(jnp.stack(out))
+
+
+def sub_steps(x, u, car_params, dt, n_sub, ode_model):
+    """One stage as n_sub simulator steps; returns the end state and every simulator step's state."""
+    def body(x, _):
+        x1 = step_model(x, u, car_params, dt / n_sub, 1, ode_model)
+        return x1, x1
+    return jax.lax.scan(body, x, None, length=n_sub)
+
+
 @partial(jax.jit, static_argnames=("n_tail", "dt", "n_sub", "ode_model", "corners", "prm"))
-def certificate(X, idx0, mans, pol, sdf, meta, car_params, n_tail, dt, n_sub, ode_model, corners, prm):
-    """Safety certificate of a plan for every braking manoeuvre in ``mans``: the plan followed by the
-    manoeuvre. Per manoeuvre: smallest corner map distance over the plan's stages 1..N and the manoeuvre,
-    the speed at the manoeuvre's end, and the manoeuvre's inputs."""
-    psi0 = X[-1, IX_PSI]
+def certificate(x0, U, idx0, mans, pol, sdf, meta, dtm, dmeta, car_params, n_tail, dt, n_sub, ode_model,
+                corners, prm):
+    """Safety certificate of a plan (inputs U from x0, possibly none) for every braking manoeuvre in
+    ``mans``: the plan followed by the manoeuvre, simulated at the simulator's step and checked with its
+    collision rule (``sim_clearance``) at every simulator step. Per manoeuvre: smallest corner distance
+    over the plan and the manoeuvre, the speed at the manoeuvre's end, and the manoeuvre's inputs."""
+    def plan_body(x, u):
+        x1, xs = sub_steps(x, u, car_params, dt, n_sub, ode_model)
+        return x1, jnp.min(jax.vmap(lambda z: sim_clearance(z, dtm, dmeta, corners))(xs))
+    xe, cp = jax.lax.scan(plan_body, x0, U)
+    clear_plan = jnp.min(cp, initial=1e3)
+    psi0 = xe[IX_PSI]
 
     def one(man):
         def body(carry, k):
             x, i = carry
             u, i = manoeuvre_input(x, i, psi0, k * dt, pol, prm, man, sdf, meta)
-            x1 = step_model(x, u, car_params, dt, n_sub, ode_model)
-            return (x1, i), (x1, u)
-        _, (T, Ut) = jax.lax.scan(body, (X[-1], idx0), jnp.arange(n_tail, dtype=jnp.float32))
-        allx = jnp.concatenate([X[1:], T])
-        clear = jnp.min(jax.vmap(lambda x: corner_distances(x, dt, sdf, meta, corners))(allx))
-        return clear, jnp.hypot(T[-1, IX_VX], T[-1, IX_VY]), Ut
+            x1, xs = sub_steps(x, u, car_params, dt, n_sub, ode_model)
+            c = jnp.min(jax.vmap(lambda z: sim_clearance(z, dtm, dmeta, corners))(xs))
+            return (x1, i), (x1, u, c)
+        _, (T, Ut, C) = jax.lax.scan(body, (xe, idx0), jnp.arange(n_tail, dtype=jnp.float32))
+        return jnp.minimum(clear_plan, jnp.min(C)), jnp.hypot(T[-1, IX_VX], T[-1, IX_VY]), Ut
 
     return jax.vmap(one)(mans)
 
@@ -319,7 +358,7 @@ class MPCCPlanner(template_planner):
         self.qp = None
         self.optimal_control_sequence = np.zeros((self.N, NU))
         # per step: which candidate was driven, and whether none passed the safety check ("unsafe")
-        self.stats = {"steps": 0, "qp_fail": 0, "new": 0, "creep": 0, "shifted": 0, "emergency": 0, "unsafe": 0,
+        self.stats = {"steps": 0, "qp_fail": 0, "new": 0, "creep": 0, "shifted": 0, "emergency": 0, "unsafe": 0, "prefix": 0,
                       "qp_time": 0.0, "step_time": 0.0}
         self.last_info: dict = {}
         self.debug: dict = {}
@@ -333,6 +372,8 @@ class MPCCPlanner(template_planner):
         self.plan_X: np.ndarray | None = None
         self.plan_U: np.ndarray | None = None
         self.next_input: np.ndarray | None = None     # first input of the plan's braking manoeuvre
+        self.qp_U: np.ndarray | None = None           # last QP solution (next linearization point)
+        self.cert_k, self.cert_tail_inputs = self.N, None  # certified prefix length and its manoeuvre
         self.s_hint: float | None = None
         self.qp_warm: np.ndarray | None = None
 
@@ -349,7 +390,10 @@ class MPCCPlanner(template_planner):
         # 2. Linearization point: the previous plan's inputs shifted by one step, extended with the
         # first input of its braking manoeuvre.
         U_shift = self.shifted_inputs(x0)
-        U_bar = self.creep_inputs(x0) if self.standing(x0, U_shift) else U_shift
+        # The QP relinearizes around its own previous solution (not the certified plan, which may end in
+        # a braking manoeuvre after a short prefix and would pull every later plan towards braking).
+        U_lin = U_shift if self.qp_U is None else np.vstack([self.qp_U[1:], self.qp_U[-1:]])
+        U_bar = self.creep_inputs(x0) if self.standing(x0, U_lin) else U_lin
         qp_time, ok = 0.0, True
         for _ in range(max(1, int(Settings.MPCC_QP_ITERATIONS))):
             X_bar = self.model_rollout(x0, U_bar)
@@ -364,6 +408,7 @@ class MPCCPlanner(template_planner):
                 break
             U_bar = np.clip(self.unpack(w)[1], self.u_lb, self.u_ub_plan)
         self.s_hint = float(frames[min(1, len(frames) - 1), 0])
+        self.qp_U = U_bar.copy() if ok else None
 
         # 6. Safety check: new plan, else shifted previous plan, else the braking manoeuvre from now.
         # A stopped car whose new plan would not get it moving tries the creep plan first (rolling
@@ -375,14 +420,16 @@ class MPCCPlanner(template_planner):
         for U_c, name in order:
             if U_c is None:
                 U_c = self.emergency_inputs(x0)
-            X_c = self.model_rollout(x0, U_c)
-            safe, clear, nxt = self.check(X_c)
-            cands.append((safe, clear, X_c, U_c, nxt, name))
+            safe, clear, X_c, U_c, nxt, k = self.check_prefixes(x0, U_c)
+            cands.append((safe, clear, X_c, U_c, nxt, name, k, self.last_prefix["tail_inputs"]))
             if safe:
                 break
-        safe, clear, self.plan_X, self.plan_U, self.next_input, source = max(cands, key=lambda c: (c[0], c[1]))
+        safe, clear, self.plan_X, self.plan_U, self.next_input, source, k, tail = max(cands, key=lambda c: (c[0], c[1]))
+        self.cert_k, self.cert_tail_inputs = k, tail
         if not safe:
             self.stats["unsafe"] += 1
+        elif k < self.N:
+            self.stats["prefix"] += 1
         if not ok:
             self.qp_warm = None
 
@@ -407,9 +454,12 @@ class MPCCPlanner(template_planner):
         self.v_profile = self.speed_profile(track)
         close = lambda a: np.append(a, a[0])
         sdf, meta = self.map_sdf()
+        dtm, dmeta = self.map_dtm()
+        self.dtm_jax, self.dmeta_jax = jnp.asarray(dtm, jnp.float32), jnp.asarray(dmeta, jnp.float32)
         self.track_jax = tuple(jnp.asarray(a, dtype=jnp.float32) for a in (
             np.append(track.s, track.length), close(track.xy[:, 0]), close(track.xy[:, 1]),
-            close(np.cos(track.tangent)), close(np.sin(track.tangent)), close(self.v_profile), sdf, meta))
+            close(np.cos(track.tangent)), close(np.sin(track.tangent)), close(self.v_profile), sdf, meta,
+            close(self.border_ahead(track.d_left)), close(self.border_ahead(track.d_right))))
         self.pol_jax = tuple(jnp.asarray(a, dtype=jnp.float32) for a in (
             track.xy[:, 0], track.xy[:, 1], track.tangent, track.kappa))
         self.plant = Plant(self.veh, Settings.TIMESTEP_SIM, self.n_sub)
@@ -417,6 +467,15 @@ class MPCCPlanner(template_planner):
         print(f"[MPCC] track {track.fingerprint}: {track.length:.1f} m; plan {self.N} x {self.dt:.2f} s, "
               f"braking manoeuvre up to {self.n_tail * self.dt:.1f} s")
         self.reset()
+
+    @staticmethod
+    def border_ahead(d: np.ndarray) -> np.ndarray:
+        """Border as run.py's leave-track check sees it: it compares the car centre with the border of
+        next_waypoints[0], IGNORE_STEPS past the nearest waypoint, which can be up to IGNORE_STEPS + 1
+        waypoints ahead of the car's segment. The minimum over that window, so linear interpolation
+        between waypoints never exceeds it."""
+        k = int(getattr(Settings, "IGNORE_STEPS", 1)) + 2
+        return np.min([np.roll(d, -j) for j in range(k)], axis=0)
 
     def speed_profile(self, track: RacelineTrack) -> np.ndarray:
         """Speed limit per waypoint (driving style): cornering sqrt(f_lat mu g / |kappa|), capped at v_max,
@@ -458,6 +517,35 @@ class MPCCPlanner(template_planner):
         sdf = np.minimum(sdf, gaussian_filter(sdf, 1.0, mode="nearest"))
         ox, oy, oyaw = (float(v) for v in meta["origin"][:3])
         return sdf, np.array([ox, oy, np.cos(oyaw), np.sin(oyaw), res])
+
+    @staticmethod
+    def map_dtm(upsample=4):
+        """Clearance grid for the certificate. The simulator collides when a car corner lies in an obstacle
+        pixel of the binarized map image (pixel <= 128; rows from the map origin upwards, as
+        laser_models.ScanSimulator2D). On a grid ``upsample`` times finer: distance from each sub-pixel to
+        the nearest obstacle sub-pixel, minus half a sub-pixel. 0 exactly inside obstacle pixels,
+        otherwise the distance to the nearest obstacle pixel within half a sub-pixel."""
+        if Settings.BLANK_MAP:
+            return np.full((2, 2), 100.0), np.array([-1e4, -1e4, 1.0, 0.0, 1e4])
+        import os
+        import yaml
+        from PIL import Image
+        from scipy.ndimage import distance_transform_edt
+        from utilities.map_scale import scale_map_metadata
+        with open(Settings.MAP_CONFIG_FILE) as f:
+            meta = scale_map_metadata(yaml.safe_load(f))
+        img_path = meta["image"]
+        if not os.path.isabs(img_path):
+            img_path = os.path.join(os.path.dirname(Settings.MAP_CONFIG_FILE), img_path)
+        img = np.array(Image.open(img_path).transpose(Image.FLIP_TOP_BOTTOM), dtype=np.float64)
+        if img.ndim == 3:
+            img = img[..., 0]
+        res = float(meta["resolution"])
+        ox, oy, oyaw = (float(v) for v in meta["origin"][:3])
+        free = np.kron(img > 128.0, np.ones((upsample, upsample), dtype=bool))
+        fine = res / upsample
+        dtm = np.maximum(fine * distance_transform_edt(free) - 0.5 * fine, 0.0)
+        return dtm, np.array([ox, oy, np.cos(oyaw), np.sin(oyaw), fine])
 
     def predict_delayed_state(self, measured: np.ndarray) -> np.ndarray:
         """Filtered state advanced over the control delay with the buffered commands.
@@ -511,24 +599,52 @@ class MPCCPlanner(template_planner):
     def emergency_inputs(self, x0: np.ndarray) -> np.ndarray:
         """A braking manoeuvre from now (its first N inputs): the first one that is safe from x0, else the
         one that keeps the most distance."""
-        self.check(x0[None])
+        self.check(x0, np.zeros((0, NU)))
         return self.last_cert["inputs"][:self.N]
+
+    def check_prefixes(self, x0: np.ndarray, U: np.ndarray):
+        """Certificate of a candidate's first input: its first k stages followed by a braking manoeuvre,
+        for k in MPCC_CERT_PREFIXES (shares of the horizon, longest first; at least one stage). Any safe k
+        makes the first input safe: the next step can repeat the rest of that certified trajectory. The
+        candidate becomes those k inputs followed by the manoeuvre's (the same trajectory, since the
+        manoeuvre was simulated from the same state with the same model). Returns (safe, clearance,
+        states, inputs, input after the horizon, k)."""
+        X = self.model_rollout(x0, U)
+        ks = sorted({min(self.N, max(1, int(round(f * self.N)))) for f in Settings.MPCC_CERT_PREFIXES}, reverse=True)
+        best = None
+        for k in ks:
+            safe, clear, nxt = self.check(x0, U[:k])
+            if best is None or clear > best[1]:
+                best = (safe, clear, k, nxt, self.last_cert["inputs"])
+            if safe:
+                best = (safe, clear, k, nxt, self.last_cert["inputs"])
+                break
+        safe, clear, k, nxt, Ut = best
+        self.last_prefix = {"k": k, "tail_inputs": Ut}     # for the viewer: certified prefix and manoeuvre
+        if k == self.N:
+            return safe, clear, X, U, nxt, k
+        U_k = np.vstack([U[:k], Ut[:self.N - k]])
+        nxt = Ut[self.N - k] if self.N - k < len(Ut) else Ut[-1]
+        return safe, clear, self.model_rollout(x0, U_k), U_k, nxt, k
 
     def nearest_index(self, x: np.ndarray) -> int:
         s, _, _ = self.track.project(x[None, :2], x[None, IX_PSI], self.s_hint, window_ahead=3.0)
         return int(np.searchsorted(self.track.s, s[0], side="right") - 1) % self.track.n_points
 
-    def check(self, X: np.ndarray):
-        """Safety certificate of a plan: safe if the plan followed by any of the braking manoeuvres keeps
-        the corners MPCC_CHECK_MARGIN from the obstacles and stops. Returns (safe, clearance, first input of
-        the certifying manoeuvre); the certifying manoeuvre is the first safe one in MPCC_MANOEUVRES, or the
+    def check(self, x0: np.ndarray, U: np.ndarray):
+        """Safety certificate of the plan U (possibly no inputs) from x0: safe if it, followed by any of the
+        braking manoeuvres, keeps every corner more than MPCC_CHECK_MARGIN from the simulator's obstacle
+        pixels at every simulator step, and stops. Returns (safe, clearance, first input of the
+        certifying manoeuvre); the certifying manoeuvre is the first safe one in MPCC_MANOEUVRES, or the
         one with the most clearance if none is safe. Per-manoeuvre results are kept in ``last_cert``."""
+        U = np.asarray(U, dtype=np.float64).reshape(-1, NU)
+        x_end = self.model_rollout(x0, U)[-1] if len(U) else x0
         clear, v_end, U_t = certificate(
-            jnp.asarray(X, jnp.float32), self.nearest_index(X[-1]), self.mans, self.pol_jax, self.track_jax[6],
-            self.track_jax[7], self.car_params, self.n_tail, self.dt, self.n_sub, self.ode_model,
-            self.corners, self.tail_prm)
+            jnp.asarray(x0, jnp.float32), jnp.asarray(U, jnp.float32), self.nearest_index(x_end), self.mans,
+            self.pol_jax, self.track_jax[6], self.track_jax[7], self.dtm_jax, self.dmeta_jax, self.car_params,
+            self.n_tail, self.dt, self.n_sub, self.ode_model, self.corners, self.tail_prm)
         clear, v_end = np.asarray(clear, dtype=np.float64), np.asarray(v_end, dtype=np.float64)
-        ok = (clear >= Settings.MPCC_CHECK_MARGIN) & (v_end <= STOP_SPEED)
+        ok = (clear > Settings.MPCC_CHECK_MARGIN) & (v_end <= STOP_SPEED)
         k = int(np.argmax(ok)) if ok.any() else int(np.argmax(clear))
         U_t = np.asarray(U_t[k], dtype=np.float64)
         self.last_cert = {"ok": ok, "clear": clear, "v_end": v_end, "chosen": k, "inputs": U_t}
@@ -646,7 +762,8 @@ class MPCCPlanner(template_planner):
         hr = row + np.arange(N)[:, None] * NH + np.arange(NH)[None, :]
         a_add(np.repeat(hr, NX, axis=1), np.repeat(xi[1:], NH, axis=0).reshape(N, -1), Jh.reshape(N, -1))
         a_add(hr, si.reshape(N, NH), -np.ones((N, NH)))
-        bound = np.r_[np.full(NW, -Settings.MPCC_WALL_MARGIN), np.zeros(NS)]
+        bound = np.r_[np.full(NW, -Settings.MPCC_WALL_MARGIN), np.full(NB, 1e3 if Settings.MPCC_CENTER_BORDER_SLACK is None else Settings.MPCC_CENTER_BORDER_SLACK),
+                      np.zeros(NS)]
         ub = bound - E[1:, 3:] + np.einsum("khx,kx->kh", Jh, X_bar[1:])
         lbg.append(np.full(N * NH, -np.inf)); ubg.append(ub.ravel())
         row += N * NH
@@ -704,6 +821,18 @@ class MPCCPlanner(template_planner):
         return X, U
 
     # ============================================================================= misc
+    @property
+    def render_utils(self):
+        return self._render_utils
+
+    @render_utils.setter
+    def render_utils(self, ru):
+        # The rollout layer (here: the braking manoeuvre) is red by default, like the track borders. Set
+        # before the first frame: the browser reads layer colours once, when the page loads.
+        self._render_utils = ru
+        if ru is not None:
+            ru.mppi_visualization_color = (0, 200, 255)
+
     def after_step(self, ok, source, safe, clear, qp_time, step_time):
         st = self.stats
         st["steps"] += 1
@@ -717,12 +846,22 @@ class MPCCPlanner(template_planner):
         if st["steps"] % STATS_PRINT_EVERY == 0:
             n = st["steps"]
             print(f"[MPCC] {n} steps: QP failed {100 * st['qp_fail'] / n:.1f}%, creep {100 * st['creep'] / n:.1f}%, shifted plan "
-                  f"{100 * st['shifted'] / n:.1f}%, braking manoeuvre {100 * st['emergency'] / n:.1f}%, no safe candidate "
+                  f"{100 * st['shifted'] / n:.1f}% (certified on a shorter prefix {100 * st['prefix'] / n:.1f}%), braking manoeuvre {100 * st['emergency'] / n:.1f}%, no safe candidate "
                   f"{100 * st['unsafe'] / n:.1f}%, mean QP {1e3 * st['qp_time'] / n:.1f} ms, "
                   f"mean step {1e3 * st['step_time'] / n:.1f} ms | last: {self.last_info}")
         if self.render_utils is not None:
-            traj = np.zeros((self.N + 1, NUMBER_OF_STATES))
-            traj[:, GYM_OF_X] = self.plan_X
-            traj[:, POSE_THETA_COS_IDX] = np.cos(self.plan_X[:, IX_PSI])
-            traj[:, POSE_THETA_SIN_IDX] = np.sin(self.plan_X[:, IX_PSI])
-            self.render_utils.update_mpc(rollout_trajectory=None, optimal_trajectory=traj[None])
+            # Viewer: orange = the certified prefix of the plan, cyan = the braking manoeuvre that certified
+            # it, from the end of the prefix to standstill (what the safety certificate checked).
+            def to_gym(X):
+                traj = np.zeros((len(X), NUMBER_OF_STATES))
+                traj[:, GYM_OF_X] = X
+                traj[:, POSE_THETA_COS_IDX] = np.cos(X[:, IX_PSI])
+                traj[:, POSE_THETA_SIN_IDX] = np.sin(X[:, IX_PSI])
+                return traj
+            k = self.cert_k
+            tail = self.model_rollout(self.plan_X[k], self.cert_tail_inputs)
+            self.render_utils.update_mpc(rollout_trajectory=to_gym(tail)[None],
+                                         optimal_trajectory=to_gym(self.plan_X[:k + 1])[None])
+            self.render_utils.set_label_dict({
+                "MPCC": f"{source}{'' if safe else ' (NO SAFE CANDIDATE)'}, certified prefix {k * self.dt:.2f} s, "
+                        f"clearance {clear:.3f} m"})
