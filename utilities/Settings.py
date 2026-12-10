@@ -347,6 +347,9 @@ class Settings():
     # torch intra-op threads for the learner (None = torch default = all logical CPUs).
     # On the Core Ultra 7 255H (6P+8E+2LPE) the default of 16 runs ~10x slower than 8-12.
     SAC_LEARNER_TORCH_THREADS = 8
+    # Learner on CUDA: replay buffer mirrored on the GPU and each SAC gradient step replayed as one
+    # captured CUDA graph (~3x faster per step). False = eager PyTorch updates.
+    SAC_CUDA_GRAPH = True
     # Multi-step TD: critic target uses an n-step return instead of 1-step Bellman.
     # 1 = classic SAC. Typical values 3–5; larger n reduces bias, increases variance.
     SAC_N_STEP = 1

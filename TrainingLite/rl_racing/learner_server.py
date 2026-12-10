@@ -31,6 +31,13 @@ from sac_utilities import (
     NStepReturnAssembler,
 )
 from utilities.Settings import Settings
+from sac_fast_update import (
+    CountingReplayBuffer,
+    CudaGraphSACUpdater,
+    GpuReplayMirror,
+    sac_update_eager,
+    set_optimizers_capturable,
+)
 
 class LearnerServer:
     def __init__(
@@ -121,6 +128,14 @@ class LearnerServer:
         self._last_train_log_time = 0.0
         self._status_line_callback = status_line_callback
         self._checkpoint_thread: Optional[threading.Thread] = None
+        # CUDA-graph SAC updates (see sac_fast_update.py); built lazily in the training thread.
+        self._use_cuda_graph = str(device).startswith("cuda") and bool(getattr(Settings, "SAC_CUDA_GRAPH", True))
+        self._gpu_mirror: Optional[GpuReplayMirror] = None
+        self._graph_updater: Optional[CudaGraphSACUpdater] = None
+        if not str(device).startswith("cuda"):
+            n_threads = getattr(Settings, "SAC_LEARNER_TORCH_THREADS", None)
+            if n_threads:
+                torch.set_num_threads(int(n_threads))
 
         self.last_episode_time = None
         self.episode_timeout = 100.0
@@ -318,7 +333,10 @@ class LearnerServer:
 
         # n-step tuples are not consecutive 1-step env transitions, so next_obs
         # must be stored independently (optimize_memory_usage would alias it to obs[t+1]).
-        self.replay_buffer = ReplayBuffer(
+        # Optimizers saved in CUDA-graph mode keep their step counters on the GPU; plain mode here,
+        # the graph updater switches them back when it is built.
+        set_optimizers_capturable(self.model, False)
+        self.replay_buffer = CountingReplayBuffer(
             buffer_size=self.replay_capacity,
             observation_space=self.model.observation_space,
             action_space=self.model.action_space,
@@ -842,102 +860,78 @@ class LearnerServer:
         return 0.0
 
     def _run_gradient_training(self, grad_steps: int) -> Dict[str, Any]:
-        """SAC gradient updates (runs in worker thread; do not call from the event loop)."""
+        """SAC gradient updates (runs in worker thread; do not call from the event loop).
+
+        The replay lock is held only while sampling (or syncing new rows to the GPU), so the
+        event loop can keep ingesting actor data while the networks train.
+        """
         if self.model is None or self.replay_buffer is None:
             return {"training_steps_done": 0}
+        if self._use_cuda_graph:
+            try:
+                return self._run_gradient_training_graph(grad_steps)
+            except Exception as e:
+                print(f"[server] CUDA-graph training failed ({type(e).__name__}: {e}); "
+                      "falling back to eager updates.")
+                self._use_cuda_graph = False
+                self._graph_updater = None
+                self._gpu_mirror = None
+                set_optimizers_capturable(self.model, False)
+        return self._run_gradient_training_eager(grad_steps)
 
-        actor = self.model.policy.actor
-        critic = self.model.policy.critic
-        critic_target = self.model.policy.critic_target
-        actor_optimizer = self.model.policy.actor.optimizer
-        critic_optimizer = self.model.policy.critic.optimizer
-        replay_buffer = self.model.replay_buffer
-        gamma = self.model.gamma
-        gamma_n = gamma ** max(1, int(self.n_step))
-        tau = self.model.tau
-        ent_coef = self.model.ent_coef
-        target_entropy = self.model.target_entropy
+    def _training_result(self, steps_done: int, losses: tuple) -> Dict[str, Any]:
+        actor_loss, critic_loss, ent_coef_loss = losses
         log_ent_coef = getattr(self.model, "log_ent_coef", None)
-        ent_coef_optimizer = getattr(self.model, "ent_coef_optimizer", None)
-
-        training_steps_done = 0
-        actor_loss = critic_loss = ent_coef_loss = 0.0
-
-        with self._replay_lock:
-            for step in range(grad_steps):
-                if step % 10 == 0 and self._should_terminate:
-                    break
-
-                try:
-                    data = replay_buffer.sample(int(self.model.batch_size))
-                    obs = data.observations
-                    actions = data.actions
-                    next_obs = data.next_observations
-                    rewards = data.rewards
-                    dones = data.dones
-
-                    with torch.no_grad():
-                        next_actions, next_log_prob = self.model.policy.actor.action_log_prob(next_obs)
-                        target_q1, target_q2 = critic_target(next_obs, next_actions)
-                        target_q = torch.min(target_q1, target_q2)
-                        if log_ent_coef is not None:
-                            ent_coef = torch.exp(log_ent_coef.detach())
-                        if next_log_prob.dim() == 2 and next_log_prob.shape[1] != 1:
-                            next_log_prob = next_log_prob.sum(dim=1, keepdim=True)
-                        else:
-                            next_log_prob = next_log_prob.view(-1, 1)
-                        target_q = rewards + gamma_n * (1 - dones) * (target_q - ent_coef * next_log_prob)
-
-                    current_q1, current_q2 = critic(obs, actions)
-                    critic_loss_t = torch.nn.functional.mse_loss(current_q1, target_q) + torch.nn.functional.mse_loss(
-                        current_q2, target_q
-                    )
-                    critic_optimizer.zero_grad()
-                    critic_loss_t.backward()
-                    critic_optimizer.step()
-
-                    new_actions, log_prob = actor.action_log_prob(obs)
-                    q1_new, q2_new = critic(obs, new_actions)
-                    q_new = torch.min(q1_new, q2_new)
-                    actor_loss_t = (ent_coef * log_prob - q_new).mean()
-                    actor_optimizer.zero_grad()
-                    actor_loss_t.backward()
-                    actor_optimizer.step()
-
-                    if log_ent_coef is not None and ent_coef_optimizer is not None:
-                        ent_coef_loss_t = -(log_ent_coef * (log_prob + target_entropy).detach()).mean()
-                        ent_coef_optimizer.zero_grad()
-                        ent_coef_loss_t.backward()
-                        ent_coef_optimizer.step()
-                    else:
-                        ent_coef_loss_t = None
-
-                    for param, target_param in zip(critic.parameters(), critic_target.parameters()):
-                        target_param.data.copy_(tau * param.data + (1 - tau) * target_param.data)
-
-                    self.total_weight_updates += 1
-                    training_steps_done += 1
-                    actor_loss = float(actor_loss_t.detach().item())
-                    critic_loss = float(critic_loss_t.detach().item())
-                    ent_coef_loss = (
-                        float(ent_coef_loss_t.detach().item())
-                        if ent_coef_loss_t is not None
-                        else 0.0
-                    )
-                except torch.cuda.OutOfMemoryError as e:
-                    print(f"[server] CUDA OOM during training step {step}: {e}")
-                    if self.device == "cuda":
-                        torch.cuda.empty_cache()
-                    continue
-
-        ent_coef_out = self._ent_coef_scalar(ent_coef, log_ent_coef)
         return {
-            "training_steps_done": training_steps_done,
+            "training_steps_done": steps_done,
             "actor_loss": actor_loss,
             "critic_loss": critic_loss,
             "ent_coef_loss": ent_coef_loss,
-            "ent_coef": ent_coef_out,
+            "ent_coef": self._ent_coef_scalar(self.model.ent_coef, log_ent_coef),
         }
+
+    def _run_gradient_training_graph(self, grad_steps: int) -> Dict[str, Any]:
+        rb = self.replay_buffer
+        if self._gpu_mirror is None or self._gpu_mirror.capacity != rb.buffer_size:
+            self._gpu_mirror = GpuReplayMirror(
+                rb.buffer_size, int(np.prod(rb.obs_shape)), int(rb.action_dim), torch.device(self.device)
+            )
+            self._graph_updater = None
+        with self._replay_lock:
+            self._gpu_mirror.sync_from(rb)
+        if self._gpu_mirror.size() == 0:
+            return {"training_steps_done": 0}
+        batch_size = int(self.model.batch_size)
+        if self._graph_updater is None or not self._graph_updater.matches(self.model, batch_size, self.n_step):
+            self._graph_updater = CudaGraphSACUpdater(self.model, self._gpu_mirror, batch_size, self.n_step)
+
+        done = 0
+        while done < grad_steps:
+            if done % 10 == 0 and self._should_terminate:
+                break
+            done += self._graph_updater.step()
+        self.total_weight_updates += done
+        return self._training_result(done, self._graph_updater.losses())
+
+    def _run_gradient_training_eager(self, grad_steps: int) -> Dict[str, Any]:
+        batch_size = int(self.model.batch_size)
+        done = 0
+        losses = None
+        for step in range(grad_steps):
+            if step % 10 == 0 and self._should_terminate:
+                break
+            try:
+                with self._replay_lock:
+                    data = self.replay_buffer.sample(batch_size)
+                losses = sac_update_eager(self.model, self.n_step, data)
+                done += 1
+            except torch.cuda.OutOfMemoryError as e:
+                print(f"[server] CUDA OOM during training step {step}: {e}")
+                if self.device == "cuda":
+                    torch.cuda.empty_cache()
+        self.total_weight_updates += done
+        out = tuple(float(x.item()) for x in losses) if losses is not None else (0.0, 0.0, 0.0)
+        return self._training_result(done, out)
 
     def _post_training_sync(
         self,
