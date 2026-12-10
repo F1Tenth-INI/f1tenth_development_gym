@@ -107,3 +107,4 @@ Control_Toolkit_ASF/Controllers/MPPICpp/mppi_*_ext*.pyd
 Control_Toolkit_ASF/Controllers/MPPICpp/cpp/.build-*.lock
 
 rosbags/
+/paper_experiments/
