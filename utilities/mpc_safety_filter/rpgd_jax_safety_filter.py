@@ -161,6 +161,9 @@ class RPGDJaxSafetyFilter(template_planner):
         _vp = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE)
         self.control_min = jnp.array([_vp.s_min, -10.0], dtype=jnp.float32)
         self.control_max = jnp.array([_vp.s_max, 10.0], dtype=jnp.float32)
+        # Initial / resampled plans: 1 m/s^2 net of rolling resistance (commands are physical; below c_rr*g the car does not move)
+        self.base_accel = float(_vp.c_rr * _vp.g) + 1.0
+        self.last_Q_sq[:, 1] = self.base_accel
         self.vehicle_width = float(vehicle.width)
 
         # RPGD state: maintain elite plans and their costs
@@ -406,7 +409,7 @@ class RPGDJaxSafetyFilter(template_planner):
             sequences = base_sequences + noise
         else:
             # Original initialization: Start with straight steering (0) and moderate acceleration (1 m/s²)
-            base_control = jnp.array([0.0, 1.0])
+            base_control = jnp.array([0.0, self.base_accel])
             # Add some noise around this base for exploration
             noise = jax.random.normal(key, (batch_size, self.horizon, 2)) * jnp.array([0.1, 0.5])
             sequences = jnp.tile(base_control, (batch_size, self.horizon, 1)) + noise

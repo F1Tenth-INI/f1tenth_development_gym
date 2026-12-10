@@ -29,14 +29,14 @@ DEFAULT_COST_WEIGHTS = {
     'progress': 3.0,
     'border': 200.0,
     'border_margin': 0.1,
-    'wall': 200.0,
+    'wall': 3000.0,
     'wall_margin': 0.3,
     'crash': 1000.0,
     'crash_margin': 0.15,
     'angular_control': 0.1,
-    'translational_control': 3.0,
-    'angular_smoothness': 3000.0,  # rpgd-lite-jax: 1.0. Needs ~1e3 to matter, see README (Smoothness)
-    'translational_smoothness': 0.2,  # rpgd-lite-jax: 0.01
+    'translational_control': 0.01,
+    'angular_smoothness': 1000.0,      # (steering change per step)^2
+    'translational_smoothness': 3.0,  # (acceleration change per step)^2
     'terminal_lateral': 25.0,
     'terminal_heading': 5.0,
     'terminal_speed': 1000.0,
@@ -60,7 +60,7 @@ def load_cpu_module():
 
 class RPGDCppPlanner(template_planner):
 
-    def __init__(self, horizon=40, batch_size=8, gradient_steps=10, elite_size=4, control_smoothing_alpha=1.0,
+    def __init__(self, horizon=40, batch_size=8, gradient_steps=20, elite_size=4, control_smoothing_alpha=1.0,
                  quiet=False, n_threads=None, seed=0, fix_sent_controls=True, shift_steps=1):
         """fix_sent_controls: the first delay_steps controls of every plan are the controls already sent (still in
         the control delay) and are not optimized, so the plan starts where the car really is and the smoothness cost
@@ -115,6 +115,8 @@ class RPGDCppPlanner(template_planner):
         # Control bounds: steering = the car's steering lock (commands are physical), acceleration +-10 (the model clips to mu g)
         self.control_min = np.array([vp.s_min, -10.0], dtype=np.float32)
         self.control_max = np.array([vp.s_max, 10.0], dtype=np.float32)
+        # Initial / resampled plans: 1 m/s^2 net of rolling resistance (commands are physical; below c_rr*g the car does not move)
+        self.base_accel = float(vp.c_rr * vp.g) + 1.0
         car_params = vp.to_np_array().astype(np.float32)  # like the JAX RPGD planner: no FRICTION_FOR_CONTROLLER
         wall_distance, wall_meta, corners = load_wall_map(vp.length, vp.width)
         n = n_threads if n_threads is not None else getattr(Settings, 'MPPI_CPP_THREADS', None)
@@ -122,7 +124,7 @@ class RPGDCppPlanner(template_planner):
             n_threads=int(n) if n else 0, batch_size=self.batch_size, horizon=self.horizon, intermediate_steps=1,
             gradient_steps=self.gradient_steps,
             fixed_steps=self.delay_steps if self.fix_sent_controls else 0, max_waypoints=max(int(Settings.LOOK_AHEAD_STEPS), 1),
-            dt=float(self.dt), learning_rate=0.01, grad_clip=5.0, control_min=self.control_min, control_max=self.control_max,
+            dt=float(self.dt), learning_rate=0.03, grad_clip=5.0, control_min=self.control_min, control_max=self.control_max,  # lr was 0.01, tuned for the old ~1.6-3x command multipliers
             motor_pid=bool(Settings.MOTOR_PID_IN_CAR_MODEL), car_params=car_params,
             cost_weights=self._weights_array(), wall_distance=wall_distance, wall_meta=wall_meta, corners=corners,
             high_priority=bool(getattr(Settings, 'MPPI_CPP_HIGH_PRIORITY', True)))
@@ -215,7 +217,7 @@ class RPGDCppPlanner(template_planner):
             sequences = warmstart_sequence[None] + noise
         else:
             noise = self.rng.standard_normal((batch_size, self.horizon, 2)) * np.array([0.1, 0.5])
-            sequences = np.array([0.0, 1.0]) + noise
+            sequences = np.array([0.0, self.base_accel]) + noise
         return np.clip(sequences, self.control_min, self.control_max).astype(np.float32)
 
     def _initialize_or_resample_full_sequences(self, current_state, waypoints):

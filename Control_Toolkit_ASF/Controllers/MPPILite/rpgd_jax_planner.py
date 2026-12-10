@@ -47,14 +47,14 @@ DEFAULT_COST_WEIGHTS = {
     'progress': 3.0,          # reward per m/s driven along the raceline
     'border': 200.0,          # (penetration into the border margin [m])^2
     'border_margin': 0.1,     # [m] distance of the car centre to the raceline's track edge (d_left / d_right) where the border cost starts
-    'wall': 200.0,            # (penetration of the closest body corner into the wall margin [m])^2
+    'wall': 3000.0,           # (penetration of the closest body corner into the wall margin [m])^2. Has to outweigh progress well before crash_margin: the crash step has no gradient
     'wall_margin': 0.3,       # [m] wall distance of the closest body corner where the wall cost starts
     'crash': 1000.0,          # constant per step once a body corner is closer than crash_margin to a wall
     'crash_margin': 0.15,     # [m] the simulator crashes at 0.005. The rest is buffer for state noise and model error
     'angular_control': 0.1,   # |steering command|
     'translational_control': 0.01,  # |acceleration command|
-    'angular_smoothness': 1.0,      # (steering change per step)^2
-    'translational_smoothness': 0.01,  # (acceleration change per step)^2
+    'angular_smoothness': 1000.0,      # (steering change per step)^2
+    'translational_smoothness': 3.0,  # (acceleration change per step)^2
     # Terminal cost on the last state, like the acados MPC terminal set (untuned)
     'terminal_lateral': 25.0,        # (lateral offset from raceline [m])^2
     'terminal_heading': 5.0,         # (heading error to raceline [rad])^2
@@ -171,6 +171,9 @@ class RPGDPlanner(template_planner):
         _vp = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE)
         self.control_min = jnp.array([_vp.s_min, -10.0], dtype=jnp.float32)
         self.control_max = jnp.array([_vp.s_max, 10.0], dtype=jnp.float32)
+        # Initial / resampled plans: 1 m/s^2 net of rolling resistance (commands are physical; below c_rr*g the car does not move)
+        self.base_accel = float(_vp.c_rr * _vp.g) + 1.0
+        self.last_Q_sq[:, 1] = self.base_accel
 
         # RPGD state: maintain elite plans and their costs
         self.elite_plans = None
@@ -383,7 +386,7 @@ class RPGDPlanner(template_planner):
             sequences = base_sequences + noise
         else:
             # Original initialization: Start with straight steering (0) and moderate acceleration (1 m/s²)
-            base_control = jnp.array([0.0, 1.0])
+            base_control = jnp.array([0.0, self.base_accel])
             # Add some noise around this base for exploration
             noise = jax.random.normal(key, (batch_size, self.horizon, 2)) * jnp.array([0.1, 0.5])
             sequences = jnp.tile(base_control, (batch_size, self.horizon, 1)) + noise
@@ -605,7 +608,7 @@ def rpgd_process_observation_jax(state, Q_batch_sequence, batch_size, horizon, c
         adam_v = jnp.zeros_like(Q_batch_sequence)
     
     # RPGD hyperparameters (match config_optimizers.yml exactly)
-    learning_rate = 0.01  # Match config: learning_rate: 0.01
+    learning_rate = 0.02  # was 0.01, tuned for the old ~1.6-3x command multipliers; physical commands need bigger steps (0.03 crashed on RCA2)
     beta1, beta2, eps = 0.9, 0.999, 1e-8  # Match config: adam_beta_1: 0.9, adam_beta_2: 0.999, adam_epsilon: 1.0e-08
     gradmax_clip = 5.0  # Match config: gradmax_clip: 5
     

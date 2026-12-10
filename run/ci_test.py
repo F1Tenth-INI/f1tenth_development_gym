@@ -50,7 +50,13 @@ def run_case(name: str, args: List[str]) -> None:
 
 
 if __name__ == "__main__":
+    # Every case runs the fixed sim / CI car, for the simulated car and for the controller's model
+    car = [
+        "--ENV_CAR_PARAMETER_FILE", "sim1_car_parameters.yml",
+        "--CONTROLLER_CAR_PARAMETER_FILE", "sim1_car_parameters.yml",
+    ]
     base = [
+        *car,
         "--MAP_NAME", "RCA2",
         "--RENDER_MODE", "None",
         "--START_FROM_RANDOM_POSITION", "False",
@@ -74,8 +80,6 @@ if __name__ == "__main__":
                 "--CONTROLLER", "mpc",
                 "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0",
                 "--CONTROL_DELAY", "0.08",
-                "--ENV_CAR_PARAMETER_FILE", "sim1_car_parameters.yml",
-                "--CONTROLLER_CAR_PARAMETER_FILE", "sim1_car_parameters.yml",
             ],
         ),
         # Deprecated. Still running on this commit
@@ -104,6 +108,7 @@ if __name__ == "__main__":
         (
             "SAC agent",
             [
+                *car,
                 "--MAP_NAME", "RCA1",
                 "--RENDER_MODE", "None",
                 # Fixed start: random spawn often fails to complete a lap in 2000 steps.
