@@ -64,8 +64,11 @@ if __name__ == "__main__":
             [*base, "--CONTROLLER", "pp", "--GLOBAL_WAYPOINT_VEL_FACTOR", "0.5", "--CONTROL_DELAY", "0.0"],
         ),
         (
+            # Pure pursuit at full raceline speed crashes on its own; the MPC safety filter must keep it on track.
+            # Enabled here explicitly: the case used to rely on the Settings.py default, which is off.
             "pp_safety_filter",
-            [*base, "--CONTROLLER", "pp", "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0", "--CONTROL_DELAY", "0.0"],
+            [*base, "--CONTROLLER", "pp", "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0", "--CONTROL_DELAY", "0.0",
+             "--MPC_SAFETY_FILTER", "True"],
         ),
         (
             "mpc",
