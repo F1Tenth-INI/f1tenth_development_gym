@@ -373,7 +373,7 @@ class MPCCPlanner(template_planner):
         self.plan_U: np.ndarray | None = None
         self.next_input: np.ndarray | None = None     # first input of the plan's braking manoeuvre
         self.qp_U: np.ndarray | None = None           # last QP solution (next linearization point)
-        self.cert_k, self.cert_tail_inputs = self.N, None  # certified prefix length and its manoeuvre
+        self.cert_k, self.cert_tail_inputs, self.cert_X_full = self.N, None, None  # certified prefix, manoeuvre, whole plan
         self.s_hint: float | None = None
         self.qp_warm: np.ndarray | None = None
 
@@ -421,11 +421,11 @@ class MPCCPlanner(template_planner):
             if U_c is None:
                 U_c = self.emergency_inputs(x0)
             safe, clear, X_c, U_c, nxt, k = self.check_prefixes(x0, U_c)
-            cands.append((safe, clear, X_c, U_c, nxt, name, k, self.last_prefix["tail_inputs"]))
+            cands.append((safe, clear, X_c, U_c, nxt, name, k, self.last_prefix["tail_inputs"], self.last_prefix["X_full"]))
             if safe:
                 break
-        safe, clear, self.plan_X, self.plan_U, self.next_input, source, k, tail = max(cands, key=lambda c: (c[0], c[1]))
-        self.cert_k, self.cert_tail_inputs = k, tail
+        safe, clear, self.plan_X, self.plan_U, self.next_input, source, k, tail, X_full = max(cands, key=lambda c: (c[0], c[1]))
+        self.cert_k, self.cert_tail_inputs, self.cert_X_full = k, tail, X_full
         if not safe:
             self.stats["unsafe"] += 1
         elif k < self.N:
@@ -620,7 +620,7 @@ class MPCCPlanner(template_planner):
                 best = (safe, clear, k, nxt, self.last_cert["inputs"])
                 break
         safe, clear, k, nxt, Ut = best
-        self.last_prefix = {"k": k, "tail_inputs": Ut}     # for the viewer: certified prefix and manoeuvre
+        self.last_prefix = {"k": k, "tail_inputs": Ut, "X_full": X}   # for the viewer
         if k == self.N:
             return safe, clear, X, U, nxt, k
         U_k = np.vstack([U[:k], Ut[:self.N - k]])
@@ -821,18 +821,6 @@ class MPCCPlanner(template_planner):
         return X, U
 
     # ============================================================================= misc
-    @property
-    def render_utils(self):
-        return self._render_utils
-
-    @render_utils.setter
-    def render_utils(self, ru):
-        # The rollout layer (here: the braking manoeuvre) is red by default, like the track borders. Set
-        # before the first frame: the browser reads layer colours once, when the page loads.
-        self._render_utils = ru
-        if ru is not None:
-            ru.mppi_visualization_color = (0, 200, 255)
-
     def after_step(self, ok, source, safe, clear, qp_time, step_time):
         st = self.stats
         st["steps"] += 1
@@ -850,8 +838,8 @@ class MPCCPlanner(template_planner):
                   f"{100 * st['unsafe'] / n:.1f}%, mean QP {1e3 * st['qp_time'] / n:.1f} ms, "
                   f"mean step {1e3 * st['step_time'] / n:.1f} ms | last: {self.last_info}")
         if self.render_utils is not None:
-            # Viewer: orange = the certified prefix of the plan, cyan = the braking manoeuvre that certified
-            # it, from the end of the prefix to standstill (what the safety certificate checked).
+            # Viewer: orange = the chosen candidate's whole plan, red = the braking manoeuvre that certified
+            # it, branching off at the last planned state it is still safe from, down to standstill.
             def to_gym(X):
                 traj = np.zeros((len(X), NUMBER_OF_STATES))
                 traj[:, GYM_OF_X] = X
@@ -861,7 +849,7 @@ class MPCCPlanner(template_planner):
             k = self.cert_k
             tail = self.model_rollout(self.plan_X[k], self.cert_tail_inputs)
             self.render_utils.update_mpc(rollout_trajectory=to_gym(tail)[None],
-                                         optimal_trajectory=to_gym(self.plan_X[:k + 1])[None])
+                                         optimal_trajectory=to_gym(self.cert_X_full)[None])
             self.render_utils.set_label_dict({
                 "MPCC": f"{source}{'' if safe else ' (NO SAFE CANDIDATE)'}, certified prefix {k * self.dt:.2f} s, "
                         f"clearance {clear:.3f} m"})
