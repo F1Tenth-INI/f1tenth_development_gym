@@ -272,7 +272,7 @@ class Settings():
     MPCC_SPEED_PROFILE_BRAKE = 0.8    # speed profile: backward braking pass at this * min(|a_min|, mu g)
     MPCC_MAX_HEADING_ERROR = 1.57     # [rad] heading relative to the raceline (keeps the plan from turning around)
     MPCC_MAX_SLIP_FRONT = 0.35        # [rad] front slip angle, either direction of travel
-    MPCC_MAX_SLIP_REAR = 0.25         # [rad] rear slip angle, either direction of travel
+    MPCC_MAX_SLIP_REAR = 0.10         # [rad] rear slip angle of the plan, either direction of travel (driving style only, not part of the certificate; 0.25 planned drifts at the limit that noise and delay turned into crashes)
     MPCC_MAX_REVERSE_SPEED = 1.0      # [m/s] reverse speed (backing out of a corner stays possible)
     MPCC_SLACK_L1 = 1.0e4             # linear penalty on the slack of the soft constraints
     MPCC_SLACK_L2 = 1.0e2             # quadratic penalty on the same
