@@ -17,7 +17,7 @@ class Settings():
     BLANK_MAP = False  # If True, skip setting map for all sensors (no borders, no scans, no crashes possible)
 
     # Controller Settings
-    CONTROLLER = 'rpgd-lite-jax' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'mppi-cpp', 'rpgd-cpp', 'example'
+    CONTROLLER = 'mppi-cpp' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'mppi-cpp', 'rpgd-cpp', 'example'
     # mppi-cpp (C++ MPPI Lite, build with Control_Toolkit_ASF/Controllers/MPPICpp/build.sh)
     MPPI_CPP_BACKEND = None  # 'cpu' (C++ threads), 'sycl' (Intel GPU) or None: sycl if built and loadable, else cpu
     MPPI_CPP_THREADS = None  # cpu backend and rpgd-cpp: number of threads, None = hardware threads minus 2 (minus 1 below 8)
@@ -347,6 +347,12 @@ class Settings():
     # torch intra-op threads for the learner (None = torch default = all logical CPUs).
     # On the Core Ultra 7 255H (6P+8E+2LPE) the default of 16 runs ~10x slower than 8-12.
     SAC_LEARNER_TORCH_THREADS = 8
+    # Learner on CUDA: replay buffer mirrored on the GPU and each SAC gradient step replayed as one
+    # captured CUDA graph (~3x faster per step). False = eager PyTorch updates.
+    SAC_CUDA_GRAPH = True
+    # Simulators run_training.py --auto-start-client launches (actor ids 0..N-1, web render ports
+    # WEB_RENDER_PORT + id). The learner stops once all of them have finished.
+    SAC_NUM_ACTORS = 1
     # Multi-step TD: critic target uses an n-step return instead of 1-step Bellman.
     # 1 = classic SAC. Typical values 3–5; larger n reduces bias, increases variance.
     SAC_N_STEP = 1
