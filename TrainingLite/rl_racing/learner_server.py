@@ -59,6 +59,7 @@ class LearnerServer:
         train_frequency: int = 1,
         save_replay_buffer: bool = False,
         load_replay_buffer: bool = False,
+        num_actors: int = 1,
         status_line_callback: Optional[Callable[[str], None]] = None,
     ):
         self.host = host
@@ -78,6 +79,9 @@ class LearnerServer:
         self.load_replay_buffer_enabled = bool(load_replay_buffer)
         self._latest_training_info_payload: Optional[dict] = None
         self.max_utd = 4.0  # max updates per data point
+        # Training ends once this many distinct actors have sent "terminate".
+        self.num_actors = max(1, int(num_actors))
+        self._terminated_actors: set[int] = set()
 
         # Settings
         self.learning_starts = learning_starts
@@ -1523,6 +1527,18 @@ class LearnerServer:
                     actor_id = int(d.get("actor_id", -1))
                     
                     print(f"[server] Received terminate message from actor {actor_id}")
+                    self._terminated_actors.add(actor_id)
+                    if len(self._terminated_actors) < self.num_actors:
+                        print(
+                            f"[server] Actor {actor_id} finished ({len(self._terminated_actors)}/"
+                            f"{self.num_actors}); training continues with the remaining actors."
+                        )
+                        try:
+                            writer.write(pack_frame({"type": "terminate_ack", "data": {"msg": "actor_finished"}}))
+                            await writer.drain()
+                        except Exception:
+                            pass
+                        break
 
                     # Ensure final lap times are persisted even if terminate arrives
                     # before the next train-loop tick.

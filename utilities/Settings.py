@@ -350,6 +350,9 @@ class Settings():
     # Learner on CUDA: replay buffer mirrored on the GPU and each SAC gradient step replayed as one
     # captured CUDA graph (~3x faster per step). False = eager PyTorch updates.
     SAC_CUDA_GRAPH = True
+    # Simulators run_training.py --auto-start-client launches (actor ids 0..N-1, web render ports
+    # WEB_RENDER_PORT + id). The learner stops once all of them have finished.
+    SAC_NUM_ACTORS = 1
     # Multi-step TD: critic target uses an n-step return instead of 1-step Bellman.
     # 1 = classic SAC. Typical values 3–5; larger n reduces bias, increases variance.
     SAC_N_STEP = 1
