@@ -270,10 +270,37 @@ def car_dynamics_pacejka_jax(state, control, car_params, dt, intermediate_steps=
     return final_carry[0]
 
 
+# Standstill hold (static friction / parking brake). The slip angles are singular at v = 0, so the
+# discretised tyre model creeps instead of resting. Below these limits the car is set to exact rest.
+HOLD_SPEED = 0.05      # [m/s]
+HOLD_YAW_RATE = 0.3    # [rad/s]
+HOLD_ACCEL = 0.3       # [m/s^2] after the ESC multipliers; a larger command releases the hold
+
+
+@partial(jax.jit, static_argnames=['ode_model'])
+def car_dynamics_with_standstill_hold(state, control, car_params, dt, ode_model='ODE:ks_pacejka'):
+    """One simulator step: ``car_dynamics_pacejka_jax`` plus the standstill hold.
+
+    At rest with a command below ``HOLD_ACCEL`` the pose does not change, so rest is an exactly
+    invariant set. Not part of ``car_dynamics_pacejka_jax``: gradient-based planners
+    differentiate that function, and the hold has zero gradient at rest.
+    """
+    next_state = car_dynamics_pacejka_jax(state, control, car_params, dt, intermediate_steps=1, ode_model=ode_model)
+    if Settings.MOTOR_PID_IN_CAR_MODEL:  # the command is a speed, not an acceleration
+        return next_state
+    brake_multiplier = car_params[29] if car_params.shape[0] > 29 else 1.0
+    accel_multiplier = car_params[30] if car_params.shape[0] > 30 else 1.0
+    accel = _apply_longitudinal_multipliers(control[1], brake_multiplier, accel_multiplier)
+    hold = ((jnp.hypot(state[1], state[2]) < HOLD_SPEED) & (jnp.abs(state[0]) < HOLD_YAW_RATE)
+            & (jnp.abs(accel) < HOLD_ACCEL))
+    held = jnp.asarray(state, next_state.dtype).at[jnp.array([0, 1, 2, 8])].set(0.0).at[9].set(next_state[9])
+    return jnp.where(hold, held, next_state)
+
+
 def car_dynamics_pacejka_jax_from_settings(state, control, car_params, dt, intermediate_steps=1):
-    """Wrapper using Settings.ODE_MODEL_OF_CAR_DYNAMICS."""
-    return car_dynamics_pacejka_jax(
-        state, control, car_params, dt,
-        intermediate_steps=intermediate_steps,
-        ode_model=Settings.ODE_MODEL_OF_CAR_DYNAMICS,
-    )
+    """Simulator step for Settings.ODE_MODEL_OF_CAR_DYNAMICS, including the standstill hold."""
+    for _ in range(intermediate_steps):
+        state = car_dynamics_with_standstill_hold(
+            state, control, car_params, dt / intermediate_steps,
+            ode_model=Settings.ODE_MODEL_OF_CAR_DYNAMICS)
+    return state

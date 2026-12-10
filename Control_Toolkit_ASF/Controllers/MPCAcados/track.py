@@ -12,7 +12,18 @@ import hashlib
 
 import numpy as np
 
-from utilities.waypoint_utils import WP_D_LEFT_IDX, WP_D_RIGHT_IDX, WP_VX_IDX, WP_X_IDX, WP_Y_IDX
+from utilities.waypoint_utils import WP_D_LEFT_IDX, WP_D_RIGHT_IDX, WP_GLOBID_IDX, WP_VX_IDX, WP_X_IDX, WP_Y_IDX
+
+
+def load_waypoints(map_name: str) -> np.ndarray:
+    """Waypoint array of ``utilities/maps/<map>/<map>_wp.csv`` in the layout of ``waypoint_utils``."""
+    raw = np.genfromtxt(f"utilities/maps/{map_name}/{map_name}_wp.csv", delimiter=",", skip_header=1)
+    wps = np.zeros((len(raw), 10))
+    wps[:, :7] = raw[:, :7]
+    wps[:, WP_GLOBID_IDX] = np.arange(len(raw))
+    wps[:, WP_D_RIGHT_IDX] = raw[:, 7]
+    wps[:, WP_D_LEFT_IDX] = raw[:, 8]
+    return wps
 
 
 def wrap_angle(a):
@@ -114,7 +125,34 @@ class RacelineTrack:
     def v_wp_at(self, s):
         return self._interp(self.v_wp, s)
 
+    def tangent_at(self, s):
+        """Raceline heading, interpolated between the vertex tangents."""
+        s_mod = np.mod(np.asarray(s, dtype=np.float64), self.length)
+        i = np.clip(np.searchsorted(self.s, s_mod, side="right") - 1, 0, self.n_points - 1)
+        t = (s_mod - self.s[i]) / self.seg_len[i]
+        return self.tangent[i] + t * wrap_angle(self.tangent[(i + 1) % self.n_points] - self.tangent[i])
+
+    def to_xy(self, s, n):
+        """World position of Frenet coordinates (inverse of ``project``)."""
+        s_mod = np.mod(np.asarray(s, dtype=np.float64), self.length)
+        i = np.clip(np.searchsorted(self.s, s_mod, side="right") - 1, 0, self.n_points - 1)
+        h = self.seg_heading[i]
+        along = (s_mod - self.s[i])[..., None] * np.stack([np.cos(h), np.sin(h)], axis=-1)
+        return self.xy[i] + along + np.asarray(n)[..., None] * np.stack([-np.sin(h), np.cos(h)], axis=-1)
+
     # ---------------------------------------------------------------- projection
+    def project_path(self, xy: np.ndarray, theta: np.ndarray, s_start: float):
+        """Project a trajectory. Returns unwrapped ``s``, ``n`` and ``mu``; each point is searched near the last one."""
+        s_out, n_out, mu_out = (np.empty(len(xy)) for _ in range(3))
+        s_prev, moved = s_start, 0.0
+        for i in range(len(xy)):
+            if i:
+                moved = float(np.linalg.norm(xy[i] - xy[i - 1]))
+            s, n, mu = self.project(xy[i], theta[i], s_prev, window_back=1.0, window_ahead=1.0 + 2.0 * moved)
+            s_prev += float(wrap_angle((s[0] - s_prev) * 2 * np.pi / self.length)) * self.length / (2 * np.pi)
+            s_out[i], n_out[i], mu_out[i] = s_prev, n[0], mu[0]
+        return s_out, n_out, mu_out
+
     def project(self, xy: np.ndarray, theta: np.ndarray, s_hint: float | None = None,
                 window_back: float = 3.0, window_ahead: float | None = None):
         """Project points onto the raceline. Returns ``s`` in [0, L), ``n`` and heading error ``mu``.

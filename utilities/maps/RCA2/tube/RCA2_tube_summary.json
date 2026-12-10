@@ -1,0 +1,57 @@
+{
+  "map": "RCA2",
+  "track": "fa550242d502",
+  "friction_factor": 0.7,
+  "length": 89.67247292865223,
+  "consts": {
+    "v_lo": 0.5,
+    "mu_g": 4.905,
+    "steer_mult": 1.6,
+    "brake": 3.0,
+    "accel": 2.0,
+    "friction_factor": 0.7,
+    "tau_ref": 0.1,
+    "speed_gain": 4.0,
+    "preview": 0.3,
+    "brake_factor": 0.85,
+    "accel_limit": 0.5
+  },
+  "meta": {
+    "key": "d48cba99c05f",
+    "track": "fa550242d502",
+    "metric": "53822d2a99a7",
+    "rho": 0.3,
+    "sigma": 0.5,
+    "level_share": 0.5,
+    "size": 0.17022459580457064
+  },
+  "alpha": {
+    "min": 0.237226781846266,
+    "median": 0.40624531262159813
+  },
+  "n_extent": {
+    "min": 0.1948254362600528,
+    "max": 0.49155277783199547
+  },
+  "one_step_boundary": {
+    "samples": 20000,
+    "violations": 537,
+    "max_level": 3.2878592014312744,
+    "max_v_over": 0.013634681701660156,
+    "min_clearance": 0.06864174197132136
+  },
+  "one_step_interior": {
+    "samples": 20000,
+    "violations": 303,
+    "max_level": 3.2150025367736816,
+    "max_v_over": 0.012585639953613281,
+    "min_clearance": 0.08008279579717037
+  },
+  "rollouts": {
+    "runs": 64,
+    "seconds": 20.0,
+    "max_level": 1.3098336458206177,
+    "max_v_over": -0.07068705558776855,
+    "min_clearance": 0.1440070500450551
+  }
+}

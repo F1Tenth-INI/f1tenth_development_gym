@@ -1,0 +1,61 @@
+{
+  "map": "RCA1",
+  "track": "0415ced829e4",
+  "friction_factor": 0.7,
+  "length": 90.76705128216831,
+  "consts": {
+    "v_lo": 0.5,
+    "mu_g": 6.032169000000001,
+    "steer_mult": 1.529,
+    "brake": 2.3,
+    "accel": 1.036,
+    "friction_factor": 0.7,
+    "tau_ref": 0.1,
+    "speed_gain": 4.0,
+    "preview": 0.3,
+    "brake_factor": 0.85,
+    "accel_limit": 0.5
+  },
+  "meta": {
+    "key": "2e1eae180917",
+    "car": "yokomo1_car_parameters.yml",
+    "ode": "ODE:ks_pacejka",
+    "mu": 0.6149,
+    "model": "8dfe27b111bc",
+    "track": "0415ced829e4",
+    "metric": "e0817f7dea89",
+    "rho": 0.3,
+    "sigma": 0.5,
+    "level_share": 0.5,
+    "size": 0.15109077302730764
+  },
+  "alpha": {
+    "min": 0.390469650424787,
+    "median": 0.6512874315404125
+  },
+  "n_extent": {
+    "min": 0.19357406343006503,
+    "max": 0.4230214127723392
+  },
+  "one_step_boundary": {
+    "samples": 4000,
+    "violations": 183,
+    "max_level": 3.3209800720214844,
+    "max_v_over": 0.012288093566894531,
+    "min_clearance": 0.07017903000474068
+  },
+  "one_step_interior": {
+    "samples": 4000,
+    "violations": 86,
+    "max_level": 2.662599563598633,
+    "max_v_over": -0.010922908782958984,
+    "min_clearance": 0.09834123824838428
+  },
+  "rollouts": {
+    "runs": 16,
+    "seconds": 20.0,
+    "max_level": 1.3744758367538452,
+    "max_v_over": -0.050196170806884766,
+    "min_clearance": 0.08153686740161062
+  }
+}

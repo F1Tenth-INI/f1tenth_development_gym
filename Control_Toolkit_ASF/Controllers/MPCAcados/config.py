@@ -10,7 +10,7 @@ ACADOS_SOURCE_DIR = os.environ.get("ACADOS_SOURCE_DIR", os.path.expanduser("~/ac
 CODEGEN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "c_generated_code")
 
 # --- Horizon / solver -----------------------------------------------------------
-N_HORIZON = 30                 # stages; stage length = Settings.TIMESTEP_CONTROL
+N_HORIZON = 30                 # stages of one control period each (1.2 s at 40 ms)
 SQP_MAX_ITER = 2               # SQP iterations per control step
 GLOBALIZATION = "MERIT_BACKTRACKING"  # full steps (FIXED_STEP) diverge on this model
 HESSIAN_APPROX = "EXACT"       # Gauss-Newton ignores the curvature of the tyre model and stalls
@@ -18,18 +18,46 @@ LEVENBERG_MARQUARDT = 0.1
 QP_COND_BLOCK = 4              # HPIPM partial condensing: stages per condensed block
 NLP_TOL = 1.0e-4               # SQP stops early once converged (eq / ineq / complementarity)
 NLP_TOL_STAT = 1.0e-2
-FEASIBILITY_TOL = 1.0e-3       # max OCP constraint violation of a rolled-out input sequence
-SOLVER_TIGHTENING = 0.10       # solver limits are this fraction tighter than the checked ones
+PLAN_MU_FACTOR = 0.90          # the OCP plans with this fraction of mu: grip reserve for the perturbed replays
+SOLVER_TIGHTENING = 0.10       # solver limits are this fraction tighter than the nominal ones
+OCP_ESC_STEEPNESS = 25.0       # brake/accel multiplier blend, simulator value: 25
 
 # --- Track constraints ------------------------------------------------------------
-BORDER_MARGIN = 0.10           # [m] every car corner keeps this distance to the border
+BORDER_MARGIN = 0.10           # [m] OCP: every car corner keeps this distance to the border
 MAX_SLIP_FRONT = 0.25          # [rad] soft tyre slip-angle limits (keeps the NLP well conditioned)
 MAX_SLIP_REAR = 0.15
 KAPPA_SMOOTHING_WINDOW = 5     # waypoints, circular moving average on geometric curvature
 
-# --- Terminal set: inside the track, v_x <= factor * waypoint speed, heading close to the raceline ---
-TERMINAL_SPEED_FACTOR = 0.9     # waypoint speeds are the maximum the raceline allows
-TERMINAL_MAX_HEADING_DEG = 5.0  # |mu_N| bound
+# --- Terminal set: the safe tube around the raceline (tube.py, find_tube.py) -------------------------
+TUBE_FRICTION_FACTOR = 0.7      # tube speed bound: cornering and braking within this fraction of mu g
+TERMINAL_TUBE_SHARE = 0.7       # OCP: end the plan inside this share of the tube's lateral / heading extent
+TUBE_FOLLOW_STEPS = 25          # certificate: control periods of the tube controller after the plan ...
+TUBE_BRAKE_FACTOR = 0.8         # ... then braking along the raceline with this fraction of the free grip ...
+TUBE_STOP_SPEED = 0.3           # [m/s] ... and below this speed the standstill policy
+STANDSTILL_GAIN = 5.0           # [1/s] standstill policy: a = -gain * v_x, steering held
+
+# --- Certifier: replay on the simulator dynamics (10 ms steps) down to exact standstill ------
+# plan, tube controller, braking along the raceline, standstill: the replay ends at rest (exactly invariant)
+CERT_STEPS = 140                # control periods: N_HORIZON + TUBE_FOLLOW_STEPS + the stop from the tube's top speed
+CERT_FOOTPRINT_POINTS = 24      # border distance is checked at these points on the car outline
+CERT_GRID_RESOLUTION = 0.01     # [m] border distance field
+LOCALIZATION_MARGIN = 0.03      # [m] extra distance for pose error (nominal replay, all steps)
+MARGIN_GROWTH = 0.02            # [m] further distance, growing linearly over MARGIN_GROWTH_TIME, so that a
+MARGIN_GROWTH_TIME = 1.0        # [s] shifted plan has slack for model error
+# Perturbed replays of the same feedback policy (each must stop without its outline touching the border)
+ROBUST_CHECK = 1                # 0: nominal replay only
+ROBUST_MU = 0.05                # relative friction error
+ROBUST_ESC = 0.10               # relative error of brake / accel multiplier
+ROBUST_DELAY_STEPS = 1          # additional delay [simulator steps]
+ROBUST_LATERAL = 0.03           # [m] initial lateral error
+ROBUST_HEADING_DEG = 1.0        # [deg] initial heading error
+ROBUST_SPEED = 0.10             # [m/s] initial speed error
+
+# --- Emergency: the car has left the neighbourhood of the stored plan (best effort, no guarantee) ---
+EMERGENCY_POSITION = 0.15       # [m]
+EMERGENCY_HEADING_DEG = 10.0
+EMERGENCY_SPEED = 0.7           # [m/s]
+EMERGENCY_BRAKE_FACTOR = 0.8    # fraction of the grip not used for cornering
 
 # --- Speed reference ---------------------------------------------------------------
 LAT_ACC_FACTOR_REF = 0.85      # cost reference: v_ref = min(v_wp, sqrt(f * mu g / |kappa|))
@@ -48,17 +76,17 @@ W_VY = 0.0
 W_STEER_RATE = 0.05            # on servo rate (rad/s)
 W_ACCEL = 0.0
 W_ACCEL_RATE = 0.5             # on accel change per stage (m/s^2)
-W_TERMINAL_SCALE = 5.0
+W_TERMINAL_SCALE = 0.1
 SLACK_L1 = 1.0e4               # exact penalty: soft == hard solution whenever the hard problem is feasible
 SLACK_L2 = 1.0e2
 SLIP_SLACK_L1 = 1.0e2          # slip limits are not safety constraints, only a mild penalty
 SLIP_SLACK_L2 = 1.0e2
 
 # --- Raceline-tracking policy --------------------------------------------------------------
-# Used as terminal input of the shifted candidate, as initial candidate, and as SQP warm start
-# when the shifted plan is slower than GUESS_STOPPED_SPEED at mid-horizon (standing still is
-# a local minimum of the OCP).
-GUESS_STOPPED_SPEED = 0.5      # [m/s]
+# Launch guess (standing still is a local minimum of the OCP) and emergency steering.
+GUESS_SPEED_FACTOR = 0.9       # fraction of the waypoint speed
+GUESS_MAX_SPEED = 2.0          # [m/s] launch guess
+GUESS_STOPPED_SPEED = 0.5      # [m/s] below: launch guess instead of the stored plan
 GUESS_SPEED_GAIN = 4.0         # [1/s]
 GUESS_K_LATERAL = 1.0
 GUESS_K_HEADING = 1.0

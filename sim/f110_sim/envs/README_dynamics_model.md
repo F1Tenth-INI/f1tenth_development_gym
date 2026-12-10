@@ -69,6 +69,11 @@ accel command ──► brake/accel multiplier ──► power + speed limits (a
 
 **Rolling resistance:** a_rr = −c_rr · g · sign(v_x). It uses a smooth sign function, v/√(v² + v_dead²), so the car comes to rest instead of oscillating around v = 0.
 
+**Standstill hold** (`car_dynamics_with_standstill_hold`). Near v = 0 the slip angles are singular and the discretised tyre model creeps by a few centimetres per minute instead of resting. The simulator step therefore sets the velocities to exactly zero when the speed is below 0.05 m/s, the yaw rate below 0.3 rad/s and the commanded acceleration (after the multipliers) below 0.3 m/s². A larger command releases the hold. Rest is then an exactly invariant state, which the acados MPC relies on.
+- It is part of the simulator step (`car_dynamics_pacejka_jax_from_settings`, used with `SIM_ODE_IMPLEMENTATION = "jax_pacejka"`), not of `car_dynamics_pacejka_jax`. MPPI and RPGD use that function and need its gradient at rest.
+- It is inactive with `MOTOR_PID_IN_CAR_MODEL = True`.
+- It is a modelling assumption. The real car needs an equivalent (brake or drag at zero command), which has not been verified.
+
 ### 2.2 Dynamic single-track model (`_pacejka_step`)
 
 This is the standard single-track ("bicycle") model with nonlinear tyres [Rajamani 2012, ch. 2; Althoff et al., CommonRoad vehicle models, "ST" model]:

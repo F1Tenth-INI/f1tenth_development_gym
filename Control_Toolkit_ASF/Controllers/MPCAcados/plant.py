@@ -1,11 +1,8 @@
-"""Simulator-equivalent plant model and command maps.
+"""Simulator-equivalent plant model.
 
-Used to predict the state at which a new command takes effect (control delay),
-to visualise plans and in the headless closed-loop test.  Rollouts call
-``car_dynamics_pacejka_jax`` with the simulator ODE, so the friction ellipse,
-steered single-track terms, CoG kinematic blend and ESC scales stay those of
-the simulator.  The OCP in ``model.py`` is the same ODE without the ESC scales.
-It is not part of the safety argument, which rests on the OCP alone.
+Used to predict the state at which a new command takes effect (control delay), to
+visualise plans and in the headless closed-loop test.  It calls the same 10 ms step as
+the simulator and the certifier (clips, ESC scales and standstill hold included).
 """
 
 from __future__ import annotations
@@ -16,15 +13,18 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from sim.f110_sim.envs.dynamic_model_pacejka_jax import car_dynamics_pacejka_jax
 from utilities.Settings import Settings
 from utilities.state_utilities import POSE_THETA_IDX, POSE_X_IDX, POSE_Y_IDX
+
+from .certifier import CPU, make_step
 
 
 @partial(jax.jit, static_argnames=("n_sub", "dt_sim", "ode_model"))
 def _rollout_jax(car_params, state0, commands, n_sub, dt_sim, ode_model):
+    sim_step = make_step(ode_model, dt_sim)
+
     def step(state, command):
-        nxt = car_dynamics_pacejka_jax(state, command, car_params, dt_sim * n_sub, n_sub, ode_model=ode_model)
+        nxt = jax.lax.fori_loop(0, n_sub, lambda _, s: sim_step(s, command, car_params), state)
         return nxt, nxt
 
     _, traj = jax.lax.scan(step, state0, commands)
@@ -35,7 +35,8 @@ class Plant:
     """Rollouts on gym states with raw simulator commands, exactly as the simulator integrates them."""
 
     def __init__(self, veh, dt_sim: float, n_sub: int):
-        self.car_params = jnp.asarray(veh.to_np_array(), dtype=jnp.float32)
+        with jax.default_device(CPU):
+            self.car_params = jnp.asarray(veh.to_np_array(), dtype=jnp.float32)
         self.dt_sim = float(dt_sim)
         self.n_sub = int(n_sub)
         self.ode_model = Settings.ODE_MODEL_OF_CAR_DYNAMICS
@@ -45,8 +46,9 @@ class Plant:
         commands = np.asarray(commands, dtype=np.float32).reshape(-1, 2)
         if len(commands) == 0:
             return np.zeros((0, len(state0)), dtype=np.float32)
-        traj = _rollout_jax(self.car_params, jnp.asarray(state0, dtype=jnp.float32), jnp.asarray(commands),
-                            self.n_sub if n_sub is None else int(n_sub), self.dt_sim, self.ode_model)
+        with jax.default_device(CPU):
+            traj = _rollout_jax(self.car_params, jnp.asarray(state0, dtype=jnp.float32), jnp.asarray(commands),
+                                self.n_sub if n_sub is None else int(n_sub), self.dt_sim, self.ode_model)
         return np.asarray(traj)
 
 

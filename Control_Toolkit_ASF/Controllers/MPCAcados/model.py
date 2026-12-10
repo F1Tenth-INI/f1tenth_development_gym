@@ -3,12 +3,11 @@
 State   x = [s, n, mu, v_x, v_y, r, delta]
 Control u = [steer_cmd, accel]
 
-``steer_cmd`` and ``accel`` are exactly what the simulator receives. ``accel``
-is the commanded longitudinal acceleration before rolling resistance, the
-friction ellipse and the steered-tyre drag. ``brake_multiplier`` and
-``accel_multiplier`` are applied only in the simulator, as a sim-to-real scale
-for a mistuned ESC; the controller does not cancel them.  The dynamics
-replicate ``car_dynamics_pacejka_jax`` for ``Settings.ODE_MODEL_OF_CAR_DYNAMICS``:
+``steer_cmd`` and ``accel`` are the raw commands the simulator receives.  As in the
+MPPI/RPGD planners, the ESC scales ``accel_multiplier`` / ``brake_multiplier`` of
+the controller's car file are part of the model (:func:`esc_accel`); commands are
+not pre-divided.  The dynamics replicate ``car_dynamics_pacejka_jax`` for
+``Settings.ODE_MODEL_OF_CAR_DYNAMICS``:
 
 * Pacejka slip angles use ``|v_x|`` and ``sign(v_x) * delta`` (valid in reverse);
 * a friction ellipse derates both axles by ``sqrt(1 - (a_x / (mu g))^2)``;
@@ -16,29 +15,23 @@ replicate ``car_dynamics_pacejka_jax`` for ``Settings.ODE_MODEL_OF_CAR_DYNAMICS`
 * ``ODE:ks`` integrates speed along the kinematic sideslip and resets ``v_x``, ``v_y`` and yaw rate from the steering angle;
 * ``ODE:ks_pacejka`` uses the dynamic model when the car is fast or a tyre is sliding, and the kinematic model near standstill.
 
-Integration is the simulator's explicit Euler sub-steps.  Constraints keep the
-plan where the simulator's clips (servo rate, steering limit, friction limit)
-are inactive, so model and plant coincide there apart from the ESC scale.
+Every stage has its own duration (parameter), so the same number of stages covers
+the whole braking distance: short stages first, longer ones towards the stop.
+Each stage is integrated with the same number of explicit Euler sub-steps; its
+constraints keep the plan where the simulator's clips are inactive.
 
-Terminal-set MPC:
-
-* every car corner stays ``BORDER_MARGIN`` inside the track at every stage;
-* terminal set: inside the track, ``v_x <= TERMINAL_SPEED_FACTOR * v_wp(s)`` (waypoint speed) and
-  ``|mu| <= TERMINAL_MAX_HEADING_DEG`` (heading relative to the raceline);
-* the previous solution shifted by one stage and extended with one step of a
-  raceline-tracking policy is the fallback candidate.  Unlike a standstill
-  terminal set, this set is not provably invariant, so the candidate's
-  feasibility is checked online instead of holding by construction.
-  Track and terminal constraints are exact-penalty slacks: their solution
-  equals the hard-constrained one whenever that is feasible.
+The OCP only *proposes* plans.  Long stages, smoothed resistances and raceline
+coordinates make it approximate, so it carries no safety argument: ``certifier.py``
+replays every plan on the simulator dynamics down to standstill before it is used.
+Track and terminal constraints are exact-penalty slacks.
 """
 
 from __future__ import annotations
 
 import ctypes
+import fcntl
 import hashlib
 import os
-from typing import NamedTuple
 
 import casadi as ca
 import numpy as np
@@ -56,12 +49,10 @@ IU_STEER, IU_ACCEL = range(NU)
 N_BORDER = 8  # left/right border for each car corner
 
 
-class OcpFunctions(NamedTuple):
-    """CasADi functions of the OCP model: discrete dynamics and constraint residuals (feasible iff all <= 0)."""
-    f_disc: ca.Function      # (x, u) -> x_next
-    g_stage0: ca.Function    # (x0, u0) -> stage-0 constraints (x0 itself is fixed)
-    g_path: ca.Function      # (x_k, u_k) -> track + input/friction constraints, k = 1..N-1
-    g_terminal: ca.Function  # x_N -> track constraints + terminal speed / heading
+# stage parameters: duration [s], cost weight, extra border margin [m]; terminal set: speed bound [m/s],
+# lateral and heading half-widths [m], [rad] of the tube at the end of the plan, steady heading error [rad]
+IP_DURATION, IP_WEIGHT, IP_MARGIN, IP_V_TERM, IP_N_TERM, IP_MU_TERM, IP_MU_REF = range(7)
+N_PAR = 7
 
 # Slip-angle floor and ks/Pacejka blend, same constants as dynamic_model_pacejka_jax.
 VX_SLIP_FLOOR = 1.0e-3       # [m/s] |v_x| floor in the slip angles
@@ -78,6 +69,12 @@ def build_interpolants(track, s_after: float):
 
 def _smooth_sign(v, v_dead):
     return v / ca.sqrt(v * v + v_dead * v_dead)
+
+
+def esc_accel(veh, accel_cmd, steepness=25.0):
+    """Acceleration produced by a raw command (``_apply_longitudinal_multipliers`` of the simulator)."""
+    blend = ca.tanh(steepness * accel_cmd)
+    return accel_cmd * 0.5 * ((1.0 - blend) * veh.brake_multiplier + (1.0 + blend) * veh.accel_multiplier)
 
 
 def slip_angles(veh, vx, vy, r, delta):
@@ -206,24 +203,29 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
     from acados_template import AcadosModel, AcadosOcp
 
     N = cfg.N_HORIZON
-    s_after = veh.v_max * N * dt + 5.0
+    s_after = veh.v_max * cfg.N_HORIZON * dt + 5.0
     interp = build_interpolants(track, s_after)
 
     x = ca.SX.sym("x", NX)
     u = ca.SX.sym("u", NU)
     s, n, mu, vx, vy, r, delta, accel_prev = (x[i] for i in range(NX))
-    steer_cmd, accel = u[0], u[1]
+    steer_cmd = u[IU_STEER]
+    accel = esc_accel(veh, u[IU_ACCEL], cfg.OCP_ESC_STEEPNESS)
+    par = ca.SX.sym("par", N_PAR)
 
-    h_sub = dt / n_sub
-    xk = x[:NX_CAR]
-    for _ in range(n_sub):
-        xk = euler_substep(veh, interp, xk, u, h_sub, Settings.ODE_MODEL_OF_CAR_DYNAMICS)
+    def integrate(duration):
+        xk = x[:NX_CAR]
+        for _ in range(n_sub):
+            xk = euler_substep(veh, interp, xk, ca.vertcat(steer_cmd, accel), duration / n_sub,
+                               Settings.ODE_MODEL_OF_CAR_DYNAMICS)
+        return ca.vertcat(xk, accel)
 
     model = AcadosModel()
     model.name = name
     model.x = x
     model.u = u
-    model.disc_dyn_expr = ca.vertcat(xk, accel)
+    model.p = par
+    model.disc_dyn_expr = integrate(par[IP_DURATION])
 
     kappa = interp["kappa"](s)
     d_left = interp["d_left"](s)
@@ -234,6 +236,8 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
 
     ocp = AcadosOcp()
     ocp.model = model
+    ocp.name = name  # otherwise acados appends its own hash and the cached library is never found
+    ocp.parameter_values = np.array([dt, 1.0, 0.0, veh.v_max, 1.0, 1.0, 0.0])
     ocp.solver_options.N_horizon = N
     ocp.solver_options.tf = N * dt
 
@@ -248,7 +252,9 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
     y = ca.vertcat(n, mu, speed_err, yaw_err, vy, servo_rate, accel, accel - accel_prev)
     w = np.array([cfg.W_LATERAL, cfg.W_HEADING, cfg.W_SPEED, cfg.W_YAW_ERR, cfg.W_VY,
                   cfg.W_STEER_RATE, cfg.W_ACCEL, cfg.W_ACCEL_RATE])
-    model.cost_expr_ext_cost = 0.5 * ca.dot(y, w * y) - cfg.W_PROGRESS * s_dot
+    # acados scales every stage by dt, the parameter corrects that to the stage's own duration
+    scale = par[IP_WEIGHT] * par[IP_DURATION] / dt
+    model.cost_expr_ext_cost = scale * (0.5 * ca.dot(y, w * y) - cfg.W_PROGRESS * s_dot)
     model.cost_y_expr_e = ca.vertcat(n, mu)
     ocp.cost.W_e = cfg.W_TERMINAL_SCALE * np.diag(w[:2])
     ocp.cost.yref_e = np.zeros(2)
@@ -259,8 +265,8 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
     steer_lim_hi = veh.s_max / veh.steering_multiplier
     ocp.constraints.x0 = np.zeros(NX)
     ocp.constraints.idxbu = np.array([IU_STEER, IU_ACCEL])
-    ocp.constraints.lbu = np.array([steer_lim_lo, max(veh.a_min, -mu_g)])
-    ocp.constraints.ubu = np.array([steer_lim_hi, min(veh.a_max, mu_g)])
+    ocp.constraints.lbu = np.array([steer_lim_lo, max(veh.a_min, -mu_g) / veh.brake_multiplier])
+    ocp.constraints.ubu = np.array([steer_lim_hi, min(veh.a_max, mu_g) / veh.accel_multiplier])
     ocp.constraints.idxbx = np.array([IX_VX, IX_DELTA])
     ocp.constraints.lbx = np.array([0.0, veh.s_min])
     ocp.constraints.ubx = np.array([veh.v_max, veh.s_max])
@@ -286,7 +292,7 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
     accel_uh = np.array([0.98 * mu_g, 0.98 * mu_g, veh.a_max * veh.v_switch])
 
     corners = corner_lateral_positions(veh, n, mu)
-    border_h = ca.vertcat(*[c - d_left for c in corners], *[-c - d_right for c in corners])
+    border_h = ca.vertcat(*[c - d_left for c in corners], *[-c - d_right for c in corners]) + par[IP_MARGIN]
     n_border = N_BORDER
     border_uh = -cfg.BORDER_MARGIN * np.ones(n_border)
     border_lh = -1e3 * np.ones(n_border)
@@ -299,8 +305,7 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
         slip_h = 0.0 * slip_h
     slip_ub = np.array([cfg.MAX_SLIP_FRONT, cfg.MAX_SLIP_REAR])
 
-    # The solver gets limits tightened by SOLVER_TIGHTENING; the rollout check uses the nominal
-    # ones, so plans that are only approximately converged still pass it.
+    # Limits tightened by SOLVER_TIGHTENING: plans that are only approximately converged still pass the certifier.
     tight = 1.0 - cfg.SOLVER_TIGHTENING
     border_uh_ocp = (1.0 + cfg.SOLVER_TIGHTENING) * border_uh
 
@@ -313,15 +318,14 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
     ocp.constraints.uh = np.concatenate([border_uh_ocp, slip_ub, tight * accel_uh])
     ocp.constraints.idxsh = np.arange(n_border + 2)
 
-    # --- terminal set: inside the track, v_x <= waypoint speed, heading near the raceline ----
-    mu_max = np.deg2rad(cfg.TERMINAL_MAX_HEADING_DEG)
-    v_term = cfg.TERMINAL_SPEED_FACTOR * interp["v_wp"](s)
-    terminal_h = ca.vertcat(border_h, vx - v_term, mu)
-    terminal_lh = np.concatenate([border_lh, [-1e3, -mu_max]])
-    terminal_uh = np.concatenate([border_uh, [0.0, mu_max]])
-    model.con_h_expr_e = ca.vertcat(border_h, vx - tight * v_term, mu)
-    ocp.constraints.lh_e = np.concatenate([border_lh, [-1e3, -tight * mu_max]])
-    ocp.constraints.uh_e = np.concatenate([border_uh_ocp, [0.0, tight * mu_max]])
+    # --- terminal set: inside the safe tube around the raceline (tube.py) ---------------------------
+    # Speed below the tube's speed bound, lateral offset and heading error inside the tube's cross-section
+    # (an ellipse inside it); the planner sets the bounds at the end of the plan.  Approximate (track instead
+    # of arc-spline coordinates): the certifier checks the plan exactly.
+    tube_h = (n / par[IP_N_TERM]) ** 2 + ((mu - par[IP_MU_REF]) / par[IP_MU_TERM]) ** 2
+    model.con_h_expr_e = ca.vertcat(border_h, vx - par[IP_V_TERM], tube_h)
+    ocp.constraints.lh_e = np.concatenate([border_lh, [-1e3, -1e3]])
+    ocp.constraints.uh_e = np.concatenate([border_uh_ocp, [0.0, 1.0]])
     ns_e = n_border + 2
     ocp.constraints.idxsh_e = np.arange(ns_e)
 
@@ -359,21 +363,8 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
     code_dir = os.path.join(cfg.CODEGEN_DIR, name)
     ocp.code_export_directory = code_dir
 
-    # OCP constraints (slip limits excluded, they only condition the NLP) as "<= 0" residuals
-    servo = C @ x + D @ u
-    x_bounded = x[ocp.constraints.idxbx]
-    hard_path = ca.vertcat(accel_lh - accel_h, accel_h - accel_uh, ocp.constraints.lg - servo,
-                           servo - ocp.constraints.ug, ocp.constraints.lbx - x_bounded,
-                           x_bounded - ocp.constraints.ubx)
-    fns = OcpFunctions(
-        f_disc=ca.Function("f_disc", [x, u], [model.disc_dyn_expr]),
-        g_stage0=ca.Function("g_stage0", [x, u], [hard_path[:-2 * len(ocp.constraints.idxbx)]]),
-        g_path=ca.Function("g_path", [x, u], [ca.vertcat(border_h - border_uh, hard_path)]),
-        g_terminal=ca.Function("g_terminal", [x], [ca.vertcat(terminal_h - terminal_uh, terminal_lh - terminal_h,
-                                                              x_bounded - ocp.constraints.ubx,
-                                                              ocp.constraints.lbx - x_bounded)]),
-    )
-    return ocp, fns
+    f_fine = ca.Function("f_fine", [x, u], [integrate(dt)])  # one control period, for the launch guess
+    return ocp, f_fine
 
 
 def _preload_acados_libs() -> None:
@@ -389,14 +380,23 @@ def create_solver(veh, track, dt: float, n_sub: int):
     from acados_template import AcadosOcpSolver
 
     _preload_acados_libs()
+    # The name identifies everything the generated code depends on.
+    here = os.path.dirname(os.path.abspath(__file__))
+    sources = [open(os.path.join(here, f)).read() for f in ("model.py", "track.py")]
+    lib_stat = os.stat(os.path.join(cfg.ACADOS_SOURCE_DIR, "lib", "libacados.so"))
     tunables = {k: getattr(cfg, k) for k in dir(cfg) if k.isupper()}
     key = repr((track.fingerprint, sorted(tunables.items()), sorted(veh.to_dict().items()), dt, n_sub,
-                Settings.ODE_MODEL_OF_CAR_DYNAMICS, open(__file__).read()))
+                Settings.ODE_MODEL_OF_CAR_DYNAMICS, sources, (lib_stat.st_size, lib_stat.st_mtime_ns)))
     name = "safe_mpc_" + hashlib.sha1(key.encode()).hexdigest()[:12]
-    ocp, fns = build_ocp(veh, track, dt, n_sub, name)
-    json_file = f"{name}.json"
+    ocp, f_fine = build_ocp(veh, track, dt, n_sub, name)
     code_dir = ocp.code_export_directory
+    json_file = os.path.join(code_dir, f"{name}.json")
     lib = os.path.join(code_dir, f"libacados_ocp_solver_{name}.so")
-    cached = os.path.isfile(os.path.join(code_dir, json_file)) and os.path.isfile(lib)
-    solver = AcadosOcpSolver(ocp, json_file=json_file, build=not cached, generate=not cached, verbose=False)
-    return solver, fns
+    os.makedirs(cfg.CODEGEN_DIR, exist_ok=True)
+    with open(os.path.join(cfg.CODEGEN_DIR, f"{name}.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # parallel runs must not generate the same solver at once
+        cached = os.path.isfile(json_file) and os.path.isfile(lib)
+        # acados' own reuse check fails on this OCP (an internal exception counts as "do not reuse")
+        solver = AcadosOcpSolver(ocp, json_file=json_file, build=not cached, generate=not cached, verbose=False,
+                                 check_reuse_possible=False)
+    return solver, f_fine
