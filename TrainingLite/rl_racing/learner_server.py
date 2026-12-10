@@ -377,6 +377,15 @@ class LearnerServer:
             "n_step_discount_factor": self.n_step_discount_factor,
             "sac_checkpoint_frequency": self.checkpoint_frequency,
             "sac_terminate_below_laptime": self._terminate_below_lap_s,
+            # Read back by the planner at inference: policy output [-1, 1] -> [steer rad, accel m/s^2].
+            "action_denorm": [float(x) for x in (getattr(Settings, "SAC_ACTION_DENORM", None) or (0.4, 5.0))],
+            "activation": str(getattr(Settings, "SAC_ACTIVATION", "relu")),
+            "progress_weight": float(getattr(Settings, "SAC_PROGRESS_WEIGHT", 1.0)),
+            "lowpass_alpha": float(getattr(Settings, "SAC_LOWPASS_ALPHA", None) or 1.0),
+            "w_d_steering": float(getattr(Settings, "SAC_W_D_STEERING", 1.5)),
+            "target_utd": getattr(Settings, "SAC_TARGET_UTD", None),
+            # Scales the waypoint speeds the policy observes (target speeds, pure-pursuit hint).
+            "global_waypoint_vel_factor": float(Settings.GLOBAL_WAYPOINT_VEL_FACTOR),
         }
         self.trainingLogHelper.save_meta_info(self.model, info)
         # Cache weights for initial broadcast (random if scratch)
