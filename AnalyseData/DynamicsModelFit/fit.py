@@ -5,7 +5,7 @@ physically plausible bounds. Prints the fitted values, the errors on training an
 held-out data and the YAML lines to paste. It does not modify the YAML file.
 
 Run from the repo root:
-    python AnalyseData/DynamicsModelFit/fit.py --car yokomo1_car_parameters.yml --delay 0.04
+    python AnalyseData/DynamicsModelFit/fit.py --car ini1_car_parameters.yml --delay 0.04
 """
 import argparse
 import json
@@ -20,11 +20,11 @@ from scipy.optimize import differential_evolution, minimize  # noqa: E402
 # physically plausible ranges (Pacejka C in [1, 1.8]: no force collapse at large slip)
 BOUNDS = dict(mu=(0.5, 1.2), I_z=(0.02, 0.08), s_max=(0.25, 0.6), B_f=(2, 20), C_f=(1.0, 1.8),
               B_r=(2, 25), C_r=(1.0, 1.8), servo_p=(5, 40), c_rr=(0.0, 0.3),
-              curve_resistance_factor=(0.0, 1.0), brake_multiplier=(0.5, 10),
-              accel_multiplier=(0.5, 2.5), steering_multiplier=(0.9, 1.8))
+              curve_resistance_factor=(0.0, 1.0), brake_calib=(0.5, 10),
+              accel_calib=(0.5, 2.5), steer_calib=(0.6, 1.8))
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("--car", default="yokomo1_car_parameters.yml", help="start values / fixed params (utilities/car_files)")
+ap.add_argument("--car", default="ini1_car_parameters.yml", help="start values / fixed params (utilities/car_files)")
 ap.add_argument("--recordings", default=DEFAULT_RECORDINGS, help="folder searched recursively for recording CSVs")
 ap.add_argument("--test-file", default="2026-10-26_09-31-34_.csv", help="recording kept out of the fit entirely")
 ap.add_argument("--delay", type=float, default=0.04, help="control delay [s] applied to the executed commands")
@@ -47,7 +47,7 @@ names = list(BOUNDS)
 idx = np.array([PARAM_IDX[n] for n in names])
 
 
-def to_P(Z):  # (S, n_fitted) -> (S, 32)
+def to_P(Z):  # (S, n_fitted) -> (S, N_CAR + 3)
     P = np.repeat(p0[None], len(Z), 0)
     P[:, idx] = Z
     P[:, 16] = -P[:, 17]
@@ -79,9 +79,16 @@ print(report(roll, W_val, p, "validation (held-out blocks)"))
 if W_test is not None:
     print(report(roll, W_test, p, "test (" + args.test_file + ")"))
 
+print("\nactuator calibration, real / commanded (not a car parameter; if not ~1, fix it in vesc.yaml):")
+for n in CALIBRATION:
+    if n in fitted:
+        print(f"  {n}: {fitted[n]:.4g}")
+print("  steering_angle_to_servo_gain / steer_calib, acceleration_to_current_gain / accel_calib, "
+      "deceleration_to_current_gain / brake_calib")
+
 print("\nYAML values:")
 for n, v in fitted.items():
-    if n in ("B_f", "C_f", "B_r", "C_r"):
+    if n in ("B_f", "C_f", "B_r", "C_r") or n in CALIBRATION:
         continue
     print(f"  {n}: {v:.4g}" + (f"\n  s_min: {-v:.4g}" if n == "s_max" else ""))
 print(f"  C_Pf: [{fitted['B_f']:.4g}, {fitted['C_f']:.4g}, {p0[9]:.4g}, {p0[10]:.4g}]")

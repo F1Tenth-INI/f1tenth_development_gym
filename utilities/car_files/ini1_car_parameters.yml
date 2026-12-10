@@ -1,3 +1,4 @@
+# INI1 (physical car, formerly "yokomo1"). Update from bench / sysid measurements of the real car.
 # Yokomo1 system identification 2026-11-03: bench measurements (sysid/cars/yokomo1_bench.yml), steering locks from
 # full-lock laps, room sysid program, and the tyre shape refitted on room + transients + MPC laps + MPC speed sweep.
 # SysId fit 2026-11-03 08:52 from 2026-11-03_07-26-42_.csv, 2026-11-03_07-16-09_.csv, 2026-11-03_08-49-08_.csv, 2026-11-03_07-47-41_.csv, 2026-11-03_07-58-36_.csv
@@ -49,9 +50,9 @@ C_Pr:  # Pacejka rear (B, C, D, E)
 c_rr: 0.1447  # sysid fit
 v_dead: 0.05  # velocity deadband for resistance sign at low speed [m/s]
 curve_resistance_factor: 0.0  # extra drag from lateral tire forces when cornering (now covered by -F_yf*sin(delta) in the model)
-brake_multiplier: 2.3  # sysid fit
-accel_multiplier: 1.036  # sysid fit
-steering_multiplier: 1.529  # sysid fit
+# Actuator calibration removed from the car model 2026-12-10 (inputs are physical now). Old values,
+# real / commanded: steering 1.529, accel 1.036, brake 2.3.
+# On the car they belong in vesc.yaml: servo gain / steering, accel current gain / accel, decel gain / brake.
 
 # IMU mount in body frame relative to rear axle (x forward, y left)
 imu_x: 0.15

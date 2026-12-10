@@ -19,7 +19,7 @@ This script implements the iterative learning-based system identification method
 # Paths
 DATA_DIR = "/Users/Florian/Documents/INI/F1TENTH/f1tenth_development_gym/AnalyseData/PhysicalData/2026_01_16"
 OUTPUT_DIR = "/Users/Florian/Documents/INI/F1TENTH/f1tenth_development_gym/AnalyseData/PacejkaParameters"
-CAR_PARAMS_YAML = "/Users/Florian/Documents/INI/F1TENTH/f1tenth_development_gym/utilities/car_files/gym_car_parameters.yml"
+CAR_PARAMS_YAML = "/Users/Florian/Documents/INI/F1TENTH/f1tenth_development_gym/utilities/car_files/sim1_car_parameters.yml"
 
 # Data processing settings
 LOWPASS_CUTOFF = 5.0  # Hz - Low-pass filter cutoff frequency

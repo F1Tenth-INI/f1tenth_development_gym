@@ -74,8 +74,8 @@ if __name__ == "__main__":
                 "--CONTROLLER", "mpc",
                 "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0",
                 "--CONTROL_DELAY", "0.08",
-                "--ENV_CAR_PARAMETER_FILE", "gym_car_parameters.yml",
-                "--CONTROLLER_CAR_PARAMETER_FILE", "gym_car_parameters.yml",
+                "--ENV_CAR_PARAMETER_FILE", "sim1_car_parameters.yml",
+                "--CONTROLLER_CAR_PARAMETER_FILE", "sim1_car_parameters.yml",
             ],
         ),
         # Deprecated. Still running on this commit

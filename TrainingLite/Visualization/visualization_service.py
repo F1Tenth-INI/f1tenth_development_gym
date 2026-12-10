@@ -80,7 +80,7 @@ class VisualizationSettings:
     selected_other_data: List[str] = field(default_factory=list)
     comparison_start_index: int = 0
     default_car_model: str = "Pure Pacejka Model"
-    default_car_parameters: str = "gym_car_parameters.yml"
+    default_car_parameters: str = "sim1_car_parameters.yml"
     theme: str = "dark"
 
     @classmethod

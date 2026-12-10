@@ -22,16 +22,15 @@ enum StateIndex {
 constexpr int NX = 10;  // state size
 constexpr int NU = 2;   // [desired steering angle, acceleration (or desired speed with motor_pid)]
 
-// Same order as VehicleParameters.to_np_array() (32 floats)
+// Same order as VehicleParameters.to_np_array() (29 floats)
 struct CarParams {
     float mu, lf, lr, h_cg, m, I_z, g;
     float B_f, C_f, D_f, E_f, B_r, C_r, D_r, E_r;
     float servo_p, s_min, s_max, sv_min, sv_max;
     float a_min, a_max, v_min, v_max, v_switch;
     float steering_diff_low, c_rr, v_dead, curve_resistance_factor;
-    float brake_multiplier, accel_multiplier, steering_multiplier;
 };
-static_assert(sizeof(CarParams) == 32 * sizeof(float), "CarParams must match VehicleParameters.to_np_array()");
+static_assert(sizeof(CarParams) == 29 * sizeof(float), "CarParams must match VehicleParameters.to_np_array()");
 
 // Advances s (NX) by dt with control u (NU), in `substeps` explicit Euler steps.
 template <typename T>
@@ -40,7 +39,7 @@ inline void car_step(T* s, const T* u, const CarParams& p, float dt, int substep
 
     T psi_dot = s[ANGULAR_VEL_Z], v_x = s[LINEAR_VEL_X], v_y = s[LINEAR_VEL_Y], psi = s[POSE_THETA];
     T s_x = s[POSE_X], s_y = s[POSE_Y], delta = s[STEERING_ANGLE];
-    const T desired_steering_angle = u[0] * p.steering_multiplier;
+    const T desired_steering_angle = u[0];
     const T translational_control = u[1];
     const float dt_sub = dt / substeps;
     const float max_a_friction = p.mu * p.g;
@@ -66,13 +65,6 @@ inline void car_step(T* s, const T* u, const CarParams& p, float dt, int substep
         } else {
             v_x_dot = translational_control;
         }
-
-        // Brake / accel multipliers (tanh form)
-        const T tanh_term = tanh(T(25.0f) * v_x_dot);
-        const T sig_neg = T(0.5f) * (T(1) - tanh_term);
-        const T sig_pos = T(0.5f) * (T(1) + tanh_term);
-        const T neutral = relu(T(1) - sig_neg - sig_pos);
-        v_x_dot = v_x_dot * (sig_neg * p.brake_multiplier + sig_pos * p.accel_multiplier + neutral);
 
         // Acceleration constraints
         const T vel = v_x == T(0) ? T(1.0e-4f) : v_x;

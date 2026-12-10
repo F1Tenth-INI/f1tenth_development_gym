@@ -47,8 +47,6 @@ DEFAULT_COST_WEIGHTS = {
 }
 COST_WEIGHT_NAMES = list(DEFAULT_COST_WEIGHTS.keys())  # field order of mppi::CostWeights
 
-CONTROL_MIN = np.array([-0.4, -10.0], dtype=np.float32)
-CONTROL_MAX = np.array([0.4, 10.0], dtype=np.float32)
 
 
 def load_cpu_module():
@@ -114,6 +112,9 @@ class RPGDCppPlanner(template_planner):
         self.adam_step = 0
 
         vp = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE)
+        # Control bounds: steering = the car's steering lock (commands are physical), acceleration +-10 (the model clips to mu g)
+        self.control_min = np.array([vp.s_min, -10.0], dtype=np.float32)
+        self.control_max = np.array([vp.s_max, 10.0], dtype=np.float32)
         car_params = vp.to_np_array().astype(np.float32)  # like the JAX RPGD planner: no FRICTION_FOR_CONTROLLER
         wall_distance, wall_meta, corners = load_wall_map(vp.length, vp.width)
         n = n_threads if n_threads is not None else getattr(Settings, 'MPPI_CPP_THREADS', None)
@@ -121,7 +122,7 @@ class RPGDCppPlanner(template_planner):
             n_threads=int(n) if n else 0, batch_size=self.batch_size, horizon=self.horizon, intermediate_steps=1,
             gradient_steps=self.gradient_steps,
             fixed_steps=self.delay_steps if self.fix_sent_controls else 0, max_waypoints=max(int(Settings.LOOK_AHEAD_STEPS), 1),
-            dt=float(self.dt), learning_rate=0.01, grad_clip=5.0, control_min=CONTROL_MIN, control_max=CONTROL_MAX,
+            dt=float(self.dt), learning_rate=0.01, grad_clip=5.0, control_min=self.control_min, control_max=self.control_max,
             motor_pid=bool(Settings.MOTOR_PID_IN_CAR_MODEL), car_params=car_params,
             cost_weights=self._weights_array(), wall_distance=wall_distance, wall_meta=wall_meta, corners=corners,
             high_priority=bool(getattr(Settings, 'MPPI_CPP_HIGH_PRIORITY', True)))
@@ -215,7 +216,7 @@ class RPGDCppPlanner(template_planner):
         else:
             noise = self.rng.standard_normal((batch_size, self.horizon, 2)) * np.array([0.1, 0.5])
             sequences = np.array([0.0, 1.0]) + noise
-        return np.clip(sequences, CONTROL_MIN, CONTROL_MAX).astype(np.float32)
+        return np.clip(sequences, self.control_min, self.control_max).astype(np.float32)
 
     def _initialize_or_resample_full_sequences(self, current_state, waypoints):
         if self.elite_plans is None:
@@ -232,7 +233,7 @@ class RPGDCppPlanner(template_planner):
         shifted_elite = np.roll(self.elite_plans, shift=-shift_steps, axis=1)
         noise = self.rng.standard_normal((self.elite_size, shift_steps, 2)) * 0.1
         last_controls = np.repeat(self.elite_plans[:, -1:, :], shift_steps, axis=1)
-        shifted_elite[:, -shift_steps:] = np.clip(last_controls + noise, CONTROL_MIN, CONTROL_MAX)
+        shifted_elite[:, -shift_steps:] = np.clip(last_controls + noise, self.control_min, self.control_max)
         new_sequences = self._sample_full_sequences(self.batch_size - self.elite_size)
         return np.concatenate([shifted_elite, new_sequences], axis=0).astype(np.float32)
 

@@ -1,9 +1,9 @@
 """Prediction error of one or more car parameter files on the real-car recordings.
 
 Run from the repo root:
-    python AnalyseData/DynamicsModelFit/evaluate.py yokomo1_car_parameters.yml
+    python AnalyseData/DynamicsModelFit/evaluate.py ini1_car_parameters.yml
     python AnalyseData/DynamicsModelFit/evaluate.py old.yml new.yml --delay 0.08
-    python AnalyseData/DynamicsModelFit/evaluate.py yokomo1_car_parameters.yml --set C_r=1.75 B_r=3.6
+    python AnalyseData/DynamicsModelFit/evaluate.py ini1_car_parameters.yml --set C_r=1.75 B_r=3.6
 """
 import argparse
 import os
