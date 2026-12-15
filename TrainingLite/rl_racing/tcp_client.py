@@ -77,6 +77,7 @@ class _TCPActorClient:
                 "next_obs": [np_to_blob(t["next_obs"].astype(np.float32)) for t in batch],
                 "reward": [float(t["reward"]) for t in batch],
                 "done": [bool(t["done"]) for t in batch],
+                "timeout": [bool(t.get("timeout", False)) for t in batch],
                 "info": [t.get("info", {}) for t in batch],
             },
         }

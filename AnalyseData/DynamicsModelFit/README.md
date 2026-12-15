@@ -14,9 +14,9 @@ Run everything from the repo root (the `f1t` conda environment):
 
 ```bash
 python AnalyseData/DynamicsModelFit/steady_state_analysis.py
-python AnalyseData/DynamicsModelFit/fit.py --car yokomo1_car_parameters.yml --delay 0.04 --out fit.json
-python AnalyseData/DynamicsModelFit/evaluate.py yokomo1_car_parameters.yml --delay 0.08
-python AnalyseData/DynamicsModelFit/stress_test.py yokomo1_car_parameters.yml
+python AnalyseData/DynamicsModelFit/fit.py --car ini1_car_parameters.yml --delay 0.04 --out fit.json
+python AnalyseData/DynamicsModelFit/evaluate.py ini1_car_parameters.yml --delay 0.08
+python AnalyseData/DynamicsModelFit/stress_test.py ini1_car_parameters.yml
 ```
 
 Set `XLA_PYTHON_CLIENT_PREALLOCATE=false` if you get a CUDA out-of-memory error. Don't run several fits in parallel on one GPU.
@@ -87,13 +87,17 @@ If the training error is much lower than the validation error, the fit is overfi
 | `mu` | 0.5 – 1.2 | peak tyre friction |
 | `I_z` | 0.02 – 0.08 kg m² | yaw inertia |
 | `s_max` (= −`s_min`) | 0.25 – 0.6 rad | effective steering lock |
-| `steering_multiplier` | 0.9 – 1.8 | command → bicycle-equivalent wheel angle |
+| `steer_calib` | 0.6 – 1.8 | real / commanded wheel angle (actuator calibration, not written to the car file) |
 | `servo_p` | 5 – 40 1/s | servo bandwidth (the rate limit `sv_max` stays fixed) |
 | `C_Pf` B, C | 2 – 20, 1.0 – 1.8 | front Magic Formula stiffness / shape |
 | `C_Pr` B, C | 2 – 25, 1.0 – 1.8 | rear Magic Formula stiffness / shape |
 | `c_rr` | 0 – 0.3 | rolling resistance |
 | `curve_resistance_factor` | 0 – 1 | extra empirical cornering drag |
-| `accel_multiplier`, `brake_multiplier` | 0.5 – 2.5, 0.5 – 10 | ESC: commanded → actual acceleration |
+| `accel_calib`, `brake_calib` | 0.5 – 2.5, 0.5 – 10 | real / commanded acceleration (actuator calibration, not written to the car file) |
+
+The car model takes physical inputs. The three `*_calib` factors only absorb a miscalibrated low-level controller in
+the recordings; if they are not ≈ 1, correct `vesc.yaml` (servo gain / `steer_calib`, current gains / `accel_calib`,
+`brake_calib`), not the car file.
 
 Fixed: geometry and mass (measured), D = 1 and E = 0 (μ already scales the peak, and D·μ cannot be separated), the actuator limits, and v_dead.
 
@@ -115,10 +119,10 @@ The delay is not fitted continuously. Run `fit.py` with `--delay 0.0 / 0.04 / 0.
 
 These come straight from the data and support or question the fitted values independently:
 
-- **Quasi-steady cornering.** Path curvature r/v binned by steering command and speed, compared with the kinematic tan(δ)/L. This shows the low-speed steering gain (→ `steering_multiplier`), where curvature stops increasing (→ `s_max`), and how curvature drops with speed (understeer; a fit κ = cδ / (L(1 + K v²)) gives the gain c and the gradient K).
+- **Quasi-steady cornering.** Path curvature r/v binned by steering command and speed, compared with the kinematic tan(δ)/L. This shows the low-speed steering gain (→ `steer_calib`), where curvature stops increasing (→ `s_max`), and how curvature drops with speed (understeer; a fit κ = cδ / (L(1 + K v²)) gives the gain c and the gradient K).
 - **Grip.** The 98th percentile of the steady lateral acceleration v·r at high speed is a lower bound for μg.
 - **Drivetrain.** The rear/front wheel speed ratio versus acceleration. A constant ratio means a locked 4WD, which justifies the friction-ellipse form in the model.
-- **Longitudinal.** A regression a = k⁺u⁺ + k⁻u⁻ + a₀ + k_v v. k⁺ should match `accel_multiplier`, k⁻ should match `brake_multiplier`, and a₀ should match −`c_rr`·g plus drag.
+- **Longitudinal.** A regression a = k⁺u⁺ + k⁻u⁻ + a₀ + k_v v. k⁺ should match `accel_calib`, k⁻ should match `brake_calib`, and a₀ should match −`c_rr`·g plus drag.
 
 ---
 

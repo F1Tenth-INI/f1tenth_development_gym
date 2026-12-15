@@ -61,7 +61,7 @@ class MotorSensorUtilities:
   def _load_car_params(car_parameter_file=None):
       from utilities.car_files.vehicle_parameters import VehicleParameters
 
-      param_file = car_parameter_file or "gym_car_parameters.yml"
+      param_file = car_parameter_file or "sim1_car_parameters.yml"
       return VehicleParameters(param_file)
 
   @staticmethod

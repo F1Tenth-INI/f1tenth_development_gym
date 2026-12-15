@@ -34,8 +34,10 @@ G = 9.81
 
 # Driving-fit parameters, and which bench results replace them (fixed) or only start them (still fitted)
 FIT_ALL = ["mu", "I_z", "B_f", "C_f", "B_r", "C_r", "servo_p", "s_max", "c_rr",
-           "brake_multiplier", "accel_multiplier", "steering_multiplier"]
-BENCH_FIXES = {"I_z", "C_f", "C_r", "servo_p", "s_max", "steering_multiplier"}
+           "brake_calib", "accel_calib", "steer_calib"]
+BENCH_FIXES = {"I_z", "C_f", "C_r", "servo_p", "s_max"}
+# The actuator calibration (steering gain, acceleration per current) is not a car parameter: it is printed as a
+# correction for the low-level controller (vesc.yaml), so that commands become physical.
 
 
 def val(x):
@@ -205,8 +207,10 @@ class Bench:
             k = float(np.sum(I * F) / np.sum(I * I))  # N per A through the origin
             self.note(f"traction: {k:.4f} N/A ({k / m:.4f} m/s^2 per A)")
             if gain:
-                self.set("accel_multiplier", k * gain / m,
-                         f"stall pull: {k:.3f} N/A x acceleration_to_current_gain {gain:g} / m (start value)")
+                ratio = k * gain / m
+                self.note(f"ACCEL CALIBRATION (stall pull): real / commanded acceleration = {ratio:.3f}. Low-level fix: "
+                          f"acceleration_to_current_gain {gain:g} -> {gain / ratio:.4g} in vesc.yaml (= m / {k:.3f} N/A); "
+                          f"check with the driving fit (accel_calib)")
 
     def steering(self, st):
         u = np.asarray(st["commands_rad"], float)
@@ -224,7 +228,9 @@ class Bench:
                             [1.0, 0.0, min(delta.min(), -0.05) - 0.01, max(delta.max(), 0.05) + 0.01])
         k, off, lo, hi = res.x
         raw = k * u + off
-        self.set("steering_multiplier", k, f"wheel angle / command, {len(u)} points")
+        self.note(f"STEERING CALIBRATION: wheel angle / command = {k:.4f} ({len(u)} points)"
+                  + ("" if abs(k - 1.0) < 0.02 else
+                     f". Low-level fix: steering_angle_to_servo_gain / {k:.4f} in vesc.yaml (and vesc_to_odom)"))
         # Each side separately: the lock (mechanical, or the servo_min/max clip in vesc.yaml) is often asymmetric
         if np.any(raw > hi + 1e-3):
             self.set("s_max", hi, f"left plateau of the wheel angle ({math.degrees(hi):.1f} deg)")
@@ -311,7 +317,7 @@ def main():
     args = ap.parse_args()
 
     sheet = yaml.safe_load(open(args.sheet))
-    base = args.base or sheet.get("base_parameter_file") or "gym_car_parameters.yml"
+    base = args.base or sheet.get("base_parameter_file") or "sim1_car_parameters.yml"
     b = Bench(sheet)
     b.run()
     print(f"car: {sheet.get('car')}   measured: {sheet.get('date')}   base: {base}\n")
@@ -327,7 +333,7 @@ def main():
         print(f"  python3 -m Control_Toolkit_ASF.Controllers.SysId.fit_parameters --csv <recordings> "
               f"--car-params {out_file} --params {','.join(fit)} --out <name>")
         if fixed:
-            print(f"  (fixed from the bench: {', '.join(fixed)}; mu, c_rr, accel_multiplier are start values and still fitted)")
+            print(f"  (fixed from the bench: {', '.join(fixed)}; mu, c_rr and the actuator calibration are still fitted)")
 
 
 if __name__ == "__main__":

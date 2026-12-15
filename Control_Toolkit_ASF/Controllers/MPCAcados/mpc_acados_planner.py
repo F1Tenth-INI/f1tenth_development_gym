@@ -116,7 +116,7 @@ class SafeMPCPlanner(template_planner):
                      - np.arctan(cfg.GUESS_K_LATERAL * n / (abs(vx) + 1.0)))
         delta_cmd = np.clip(delta_cmd, max(veh.s_min, delta - d_delta), min(veh.s_max, delta + d_delta))
         u = np.zeros(NU)
-        u[IU_STEER], u[IU_ACCEL] = delta_cmd / veh.steering_multiplier, accel
+        u[IU_STEER], u[IU_ACCEL] = delta_cmd, accel
         return u
 
     def _candidate(self, x0: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:

@@ -117,6 +117,8 @@ class CarSystem:
         self.control_index = 0
         self.angular_control_calculated = 0.0
         self.translational_control_calculated = 0.0
+        # Planner output before safety filters and control noise (used by the reward).
+        self.planner_control = np.zeros(2, dtype=np.float32)
         self.angular_control = 0.0
         self.translational_control = 0.0
         self.control_noise = None
@@ -257,6 +259,7 @@ class CarSystem:
         self.cbf_info = None
         self.mpc_info = None
         self.control_history = deque(maxlen=CONTROL_HISTORY_MAXLEN)
+        self.planner_control = np.zeros(2, dtype=np.float32)
         self.car_state_history = deque(maxlen=CAR_STATE_HISTORY_MAXLEN)
         self.lidar_utils.reset()
         self.waypoint_utils.reset()
@@ -393,6 +396,7 @@ class CarSystem:
             ),
             "state_history": np.asarray(self.car_state_history, dtype=np.float32),
             "control_history": np.asarray(self.control_history, dtype=np.float32),
+            "planner_control": np.asarray(self.planner_control, dtype=np.float32),
             "frenet_coordinates": np.asarray(
                 self.waypoint_utils.frenet_coordinates, dtype=np.float32
             ),
@@ -538,6 +542,8 @@ class CarSystem:
 
         Idle steps (autonomous driving off) are left out so they do not pull the average down.
         """
+        if not Settings.PRINT_CONTROL_TIME:
+            return
         if not getattr(self.planner, "autonomous_driving", True):
             return
         window = self._control_time_window
@@ -580,12 +586,16 @@ class CarSystem:
                 self.controller_observation
             )
             self._log_control_time((time.perf_counter() - t_control_start) * 1e3)
+            self.planner_control = np.array(
+                [self.angular_control, self.translational_control], dtype=np.float32
+            )
             self._sync_planner_recording_dicts()
             self._apply_cbf_safety_filter()
             self._apply_mpc_safety_filter()
         else: # Controller = None
             self.angular_control = 0.0
             self.translational_control = 0.0
+            self.planner_control = np.zeros(2, dtype=np.float32)
 
         # Add control noise and append to control history
         self.angular_control_calculated = self.angular_control

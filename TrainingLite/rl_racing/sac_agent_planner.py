@@ -66,7 +66,6 @@ class RLAgentPlanner(template_planner):
     HISTORY_LEN = 10
     LIDAR_HISTORY_LEN = 32
     BOOTSTRAP_TRANSITIONS = 2
-    ACTION_DENORM = np.array([0.4, 3.0], dtype=np.float32)
 
     # ------------------------------------------------------------------
     # Logging helpers
@@ -150,18 +149,21 @@ class RLAgentPlanner(template_planner):
         # Lowpass filter state for control outputs
         self.prev_angular_control = 0.0
         self.prev_translational_control = 0.0
-        self.lowpass_alpha = 1.0  # Filter coefficient: 0 = no passing, 1 = no smoothing
-
+        # Filter coefficient: 0 = no passing, 1 = no smoothing. None: 1.0 when training,
+        # the model's training value (info.yaml) in inference.
+        self.lowpass_alpha = Settings.SAC_LOWPASS_ALPHA
         self.prev_obs_raw: Optional[np.ndarray] = None
         self.prev_action: Optional[np.ndarray] = None
 
-        # self.action_denormalization_array = vehicle_params.to_action_denorm()
-        self.action_denormalization_array = np.array([0.4, 3.0], dtype=np.float32)
+        self.action_denormalization_array = SacUtilities.action_denorm()
+        if not self.training_mode:
+            self._apply_model_action_denorm(SacUtilities.resolve_model_paths(self.inference_model_name)[1])
 
+        d = self.action_denormalization_array
         self._log_info(
             f"[RLAgentPlanner] action denorm (±1 -> physical): "
-            f"steer=±{self.action_denormalization_array[0]:.4f} rad, "
-            f"long=±{self.action_denormalization_array[1]:.4f} "
+            f"steer=±{d[0]:.4f} rad, "
+            f"long=+{d[1]:.4f}/-{d[-1]:.4f} "
             f"{'m/s' if Settings.MOTOR_PID_IN_CAR_MODEL else 'm/s²'}"
         )
 
@@ -261,7 +263,7 @@ class RLAgentPlanner(template_planner):
 
         action = self._select_action(raw_obs)
         action = np.clip(action, -1, 1)
-        steering, accel = action * self.action_denormalization_array
+        steering, accel = self._to_physical(action)
 
         self.prev_obs_raw = raw_obs
         self.prev_action = action
@@ -289,7 +291,11 @@ class RLAgentPlanner(template_planner):
         self.prev_angular_control = self.angular_control
         self.prev_translational_control = self.translational_control
 
-        self.action_history_queue.append(action)
+        # History holds the applied (filtered) control in policy units, so with the low-pass
+        # filter on the observation still contains the filter state. Equal to action if alpha=1.
+        self.action_history_queue.append(self._to_policy_units(np.array(
+            [self.angular_control, self.translational_control], dtype=np.float32
+        )))
 
         self.control_index += 1
         return self.angular_control, self.translational_control
@@ -318,6 +324,13 @@ class RLAgentPlanner(template_planner):
         if self.curriculum_supervisor is not None:
             info_out["difficulty"] = float(np.clip(np.round(self.curriculum_supervisor.get_difficulty(), 4), 0.0, 1.0))
         at_episode_end = bool(done) or self.control_index >= Settings.MAX_EPISODE_LENGTH
+        # Episode cut off only by the time limit (no crash / stuck / spin): the learner still ends the
+        # episode on "done" but stores it as non-terminal, so the TD target bootstraps from next_obs.
+        timeout = (
+            at_episode_end
+            and self.control_index >= Settings.MAX_EPISODE_LENGTH
+            and not bool(driver_obs.get("truncated", False))
+        )
         # 1-step tuple: the learner folds these into n-step TD returns (Settings.SAC_N_STEP).
         transition = {
             "obs":      self.prev_obs_raw.astype(np.float32),
@@ -325,6 +338,7 @@ class RLAgentPlanner(template_planner):
             "next_obs": next_obs.astype(np.float32),
             "reward":   float(reward),
             "done":     at_episode_end,
+            "timeout":  bool(timeout),
             "info":     info_out,
         }
         self._episode.append(transition)
@@ -400,13 +414,30 @@ class RLAgentPlanner(template_planner):
         self.fallback_planner.lidar_utils = self.lidar_utils
         self.fallback_planner.waypoint_utils = self.waypoint_utils
 
-    def _fallback_action(self, controller_observation: Optional[Dict[str, Any]] = None) -> np.ndarray:
+    def _to_physical(self, action: np.ndarray) -> np.ndarray:
+        """Policy units [-1, 1] -> [steering rad, longitudinal control]. The denorm array is
+        [steer, long] (symmetric) or [steer, throttle, brake]: positive longitudinal actions
+        scale with throttle, negative ones with brake."""
+        d = self.action_denormalization_array
+        a = np.asarray(action, dtype=np.float32)
+        return np.array([a[0] * d[0], a[1] * (d[1] if a[1] >= 0 else d[-1])], dtype=np.float32)
+
+    def _to_policy_units(self, control: np.ndarray) -> np.ndarray:
+        """Inverse of ``_to_physical`` (not clipped)."""
+        d = self.action_denormalization_array
+        c = np.asarray(control, dtype=np.float32).reshape(-1)
+        return np.array([c[0] / d[0], c[1] / (d[1] if c[1] >= 0 else d[-1])], dtype=np.float32)
+
+    def _fallback_action(
+        self, controller_observation: Optional[Dict[str, Any]] = None, clip: bool = True
+    ) -> np.ndarray:
+        """Pure-pursuit action in policy units; clipped to [-1, 1] unless ``clip`` is False."""
         self._sync_fallback_planner_dependencies()
         if controller_observation is None:
             controller_observation = getattr(self, "_controller_observation", None)
         fallback_control = self.fallback_planner.process_observation(controller_observation)
-        fallback_action = fallback_control / self.action_denormalization_array
-        return np.clip(fallback_action, -1.0, 1.0).astype(np.float32)
+        fallback_action = self._to_policy_units(fallback_control)
+        return np.clip(fallback_action, -1.0, 1.0) if clip else fallback_action
 
 
     def _build_super_observation(
@@ -423,7 +454,10 @@ class RLAgentPlanner(template_planner):
             next_waypoints, car_state
         )
 
-        fallback_action = self._fallback_action(controller_observation)
+        # Unclipped for the observation: the pure-pursuit hint keeps its magnitude (how far below or
+        # above the target speed the car is). Clipping it (9416ab75) cost Example-1-style training
+        # about twice the samples; the fallback that drives the car stays clipped.
+        fallback_action = self._fallback_action(controller_observation, clip=False)
         lidar_ranges = np.asarray(controller_observation["processed_ranges"], dtype=np.float32)
         sensors = controller_observation.get("sensors") or {}
         imu = controller_observation.get("imu", sensors.get("imu", {}))
@@ -521,6 +555,34 @@ class RLAgentPlanner(template_planner):
             f"[Agent] Success: Loaded SAC model: {self.inference_model_name} from {model_zip_path}"
         )
         self._load_observation_builder(os.path.join(model_dir, "client"), required=True)
+
+    def _apply_model_action_denorm(self, model_dir: str) -> None:
+        """Use the action scaling the model was trained with (info.yaml), unless set explicitly;
+        warn if the waypoint speed factor differs from training."""
+        info_path = os.path.join(model_dir, "info.yaml")
+        if not os.path.isfile(info_path):
+            return
+        try:
+            import yaml
+            with open(info_path) as f:
+                info = yaml.safe_load(f) or {}
+            denorm = info.get("action_denorm")
+        except Exception as e:
+            self._log_info(f"[RLAgentPlanner] Could not read action_denorm from {info_path}: {e}")
+            return
+        trained_vf = info.get("global_waypoint_vel_factor")
+        if trained_vf is not None and abs(float(trained_vf) - float(Settings.GLOBAL_WAYPOINT_VEL_FACTOR)) > 1e-6:
+            self._log_info(
+                f"[RLAgentPlanner] WARNING: model was trained with GLOBAL_WAYPOINT_VEL_FACTOR={trained_vf}, "
+                f"running with {Settings.GLOBAL_WAYPOINT_VEL_FACTOR}; pass --GLOBAL_WAYPOINT_VEL_FACTOR {trained_vf}"
+            )
+        if denorm is not None and getattr(Settings, "SAC_ACTION_DENORM", None) is None:
+            self.action_denormalization_array = np.asarray(denorm, dtype=np.float32)
+            self._log_info(f"[RLAgentPlanner] action denorm from model info.yaml: {list(denorm)}")
+        trained_lp = info.get("lowpass_alpha")
+        if trained_lp is not None and getattr(Settings, "SAC_LOWPASS_ALPHA", None) is None:
+            self.lowpass_alpha = float(trained_lp)
+            self._log_info(f"[RLAgentPlanner] lowpass alpha from model info.yaml: {self.lowpass_alpha}")
 
     def _load_observation_builder(self, client_model_dir: str, required: bool = False) -> bool:
         builder_path = os.path.join(client_model_dir, "observation_builder.py")

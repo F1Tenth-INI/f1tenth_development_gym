@@ -3,11 +3,10 @@
 State   x = [s, n, mu, v_x, v_y, r, delta]
 Control u = [steer_cmd, accel]
 
-``steer_cmd`` and ``accel`` are exactly what the simulator receives. ``accel``
-is the commanded longitudinal acceleration before rolling resistance, the
-friction ellipse and the steered-tyre drag. ``brake_multiplier`` and
-``accel_multiplier`` are applied only in the simulator, as a sim-to-real scale
-for a mistuned ESC; the controller does not cancel them.  The dynamics
+``steer_cmd`` and ``accel`` are exactly what the simulator receives: the desired
+wheel angle and the longitudinal acceleration before rolling resistance, the
+friction ellipse and the steered-tyre drag (both physical; actuator calibration
+lives in the car's low-level controller).  The dynamics
 replicate ``car_dynamics_pacejka_jax`` for ``Settings.ODE_MODEL_OF_CAR_DYNAMICS``:
 
 * Pacejka slip angles use ``|v_x|`` and ``sign(v_x) * delta`` (valid in reverse);
@@ -136,7 +135,7 @@ def body_dynamics(veh, vx, vy, r, delta, steer_cmd, accel):
     vx_dot = a_x - F_yf * ca.sin(delta) / veh.m + vy * r
     vy_dot = (F_yr + F_yf * ca.cos(delta)) / veh.m - vx * r
     r_dot = (veh.lf * F_yf * ca.cos(delta) - veh.lr * F_yr) / veh.I_z
-    delta_dot = veh.servo_p * (veh.steering_multiplier * steer_cmd - delta)
+    delta_dot = veh.servo_p * (steer_cmd - delta)
     return vx_dot, vy_dot, r_dot, delta_dot, a_long, cornering
 
 
@@ -230,7 +229,7 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
     d_right = interp["d_right"](s)
     v_ref = interp["v_ref"](s)
     yaw_err = r - kappa * vx
-    servo_rate = veh.servo_p * (veh.steering_multiplier * steer_cmd - delta)
+    servo_rate = veh.servo_p * (steer_cmd - delta)
 
     ocp = AcadosOcp()
     ocp.model = model
@@ -255,8 +254,8 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
 
     # --- input / state bounds ------------------------------------------------------
     mu_g = veh.mu * veh.g
-    steer_lim_lo = veh.s_min / veh.steering_multiplier
-    steer_lim_hi = veh.s_max / veh.steering_multiplier
+    steer_lim_lo = veh.s_min
+    steer_lim_hi = veh.s_max
     ocp.constraints.x0 = np.zeros(NX)
     ocp.constraints.idxbu = np.array([IU_STEER, IU_ACCEL])
     ocp.constraints.lbu = np.array([steer_lim_lo, max(veh.a_min, -mu_g)])
@@ -269,7 +268,7 @@ def build_ocp(veh, track, dt: float, n_sub: int, name: str):
     C = np.zeros((1, NX))
     C[0, IX_DELTA] = -veh.servo_p
     D = np.zeros((1, NU))
-    D[0, IU_STEER] = veh.servo_p * veh.steering_multiplier
+    D[0, IU_STEER] = veh.servo_p
     ocp.constraints.C = C
     ocp.constraints.D = D
     ocp.constraints.lg = np.array([0.98 * veh.sv_min])

@@ -49,21 +49,6 @@ def _smooth_sign_vx(v_x, v_dead):
     return v_x / jnp.sqrt(v_x * v_x + v_dead * v_dead)
 
 
-def _apply_longitudinal_multipliers(v_x_dot, brake_multiplier, accel_multiplier):
-    """Differentiable brake/accel scaling (tanh form; stable for large |v_x_dot|)."""
-    tanh_term = jnp.tanh(25.0 * v_x_dot)
-    sig_neg = 0.5 * (1.0 - tanh_term)
-    sig_pos = 0.5 * (1.0 + tanh_term)
-    neutral = jnp.maximum(0.0, 1.0 - sig_neg - sig_pos)
-    scale = sig_neg * brake_multiplier + sig_pos * accel_multiplier + neutral
-    return v_x_dot * scale
-
-
-def _apply_steering_multiplier(desired_steering_angle, steering_multiplier):
-    """Scale commanded steering angle (recorded control input)."""
-    return desired_steering_angle * steering_multiplier
-
-
 def _rolling_resistance_accel(v_x, c_rr, g_, v_dead):
     return -c_rr * g_ * _smooth_sign_vx(v_x, v_dead)
 
@@ -189,9 +174,6 @@ def car_dynamics_pacejka_jax(state, control, car_params, dt, intermediate_steps=
     c_rr = car_params[26] if car_params.shape[0] > 26 else jnp.float32(0.0)
     v_dead = car_params[27] if car_params.shape[0] > 27 else jnp.float32(0.05)
     curve_resistance_factor = car_params[28] if car_params.shape[0] > 28 else jnp.float32(0.0)
-    brake_multiplier = car_params[29] if car_params.shape[0] > 29 else jnp.float32(1.0)
-    accel_multiplier = car_params[30] if car_params.shape[0] > 30 else jnp.float32(1.0)
-    steering_multiplier = car_params[31] if car_params.shape[0] > 31 else jnp.float32(1.0)
     l_wb = lf + lr
     dt_sub = dt / intermediate_steps
     use_speed_pi = Settings.MOTOR_PID_IN_CAR_MODEL
@@ -203,8 +185,6 @@ def car_dynamics_pacejka_jax(state, control, car_params, dt, intermediate_steps=
         state_in, speed_error_integral = carry
         psi_dot, v_x, v_y, psi, _, _, s_x, s_y, _, delta = state_in
         desired_steering_angle, translational_control = control
-        desired_steering_angle = _apply_steering_multiplier(
-            desired_steering_angle, steering_multiplier)
 
         delta_dot = _servo_proportional(
             desired_steering_angle, delta, servo_p, steering_diff_low, sv_min, sv_max)
@@ -221,7 +201,6 @@ def car_dynamics_pacejka_jax(state, control, car_params, dt, intermediate_steps=
             v_x_dot = translational_control
             speed_error_integral = speed_error_integral
 
-        v_x_dot = _apply_longitudinal_multipliers(v_x_dot, brake_multiplier, accel_multiplier)
         v_x_dot = _accl_constraints(v_x, v_x_dot, a_min, a_max, v_min, v_max, v_switch, mu, g_)
         v_x_dot = v_x_dot + jax.lax.stop_gradient(
             _rolling_resistance_accel(v_x, c_rr, g_, v_dead))

@@ -378,7 +378,7 @@ class LearnerServer:
             "sac_checkpoint_frequency": self.checkpoint_frequency,
             "sac_terminate_below_laptime": self._terminate_below_lap_s,
             # Read back by the planner at inference: policy output [-1, 1] -> [steer rad, accel m/s^2].
-            "action_denorm": [float(x) for x in (getattr(Settings, "SAC_ACTION_DENORM", None) or (0.4, 5.0))],
+            "action_denorm": [float(x) for x in SacUtilities.action_denorm()],
             "activation": str(getattr(Settings, "SAC_ACTIVATION", "relu")),
             "progress_weight": float(getattr(Settings, "SAC_PROGRESS_WEIGHT", 1.0)),
             "lowpass_alpha": float(getattr(Settings, "SAC_LOWPASS_ALPHA", None) or 1.0),
@@ -697,7 +697,8 @@ class LearnerServer:
                 next_obs=nt["next_obs"],
                 action=nt["action"],
                 reward=float(nt["reward"]),
-                done=bool(nt["done"]),
+                # Time-limit endings are not terminal: keep bootstrapping from next_obs.
+                done=bool(nt["done"]) and not bool(nt.get("timeout", False)),
                 infos={},
             )
             n_added += 1
@@ -746,6 +747,7 @@ class LearnerServer:
                 "next_obs": next_obs,
                 "reward": reward,
                 "done": done,
+                "timeout": bool(t.get("timeout", False)),
                 "info": info,
                 "actor_id": actor_id,
                 "episode_id": episode_id,
@@ -1402,6 +1404,7 @@ class LearnerServer:
                     next_obs_list = [blob_to_np(x) for x in d.get("next_obs", [])]
                     reward_list   = d.get("reward", [])
                     done_list     = d.get("done", [])
+                    timeout_list  = d.get("timeout", [])
                     info_list     = d.get("info", [])
 
                     actor_id = int(d.get("actor_id", -1))
@@ -1416,6 +1419,7 @@ class LearnerServer:
                             "next_obs": next_obs_list[i],
                             "reward":   float(reward_list[i]),
                             "done":     bool(done_list[i]),
+                            "timeout":  bool(timeout_list[i]) if i < len(timeout_list) else False,
                             "info":     info_list[i] if i < len(info_list) else {},
                             "actor_id": actor_id,
                             "episode_id": episode_id,

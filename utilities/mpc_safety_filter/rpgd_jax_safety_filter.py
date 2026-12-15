@@ -157,6 +157,13 @@ class RPGDJaxSafetyFilter(template_planner):
         self.last_Q_sq[:, 1] = 1.0  # Acceleration (1 m/s²)
         vehicle = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE)
         self.car_params_array = vehicle.to_np_array().astype(np.float32)
+        # Control bounds: steering = the car's steering lock (commands are physical), acceleration +-10 (the model clips to mu g)
+        _vp = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE)
+        self.control_min = jnp.array([_vp.s_min, -10.0], dtype=jnp.float32)
+        self.control_max = jnp.array([_vp.s_max, 10.0], dtype=jnp.float32)
+        # Initial / resampled plans: 1 m/s^2 net of rolling resistance (commands are physical; below c_rr*g the car does not move)
+        self.base_accel = float(_vp.c_rr * _vp.g) + 1.0
+        self.last_Q_sq[:, 1] = self.base_accel
         self.vehicle_width = float(vehicle.width)
 
         # RPGD state: maintain elite plans and their costs
@@ -225,6 +232,7 @@ class RPGDJaxSafetyFilter(template_planner):
             translational_smoothness_weight=self.translational_smoothness_weight,
             gradient_steps=self.gradient_steps,
             adam_m=dummy_adam_m, adam_v=dummy_adam_v, adam_step=0,
+            control_min=self.control_min, control_max=self.control_max,
             state_history=dummy_state_history, control_history=dummy_control_history
         )
         if not self.quiet:
@@ -272,6 +280,7 @@ class RPGDJaxSafetyFilter(template_planner):
                 translational_smoothness_weight=self.translational_smoothness_weight,
                 gradient_steps=self.gradient_steps,
                 adam_m=self.adam_m, adam_v=self.adam_v, adam_step=self.adam_step,
+                control_min=self.control_min, control_max=self.control_max,
                 state_history=self.state_history, control_history=self.control_history
             )
             
@@ -387,8 +396,8 @@ class RPGDJaxSafetyFilter(template_planner):
     def _sample_inducing_points(self, key, batch_size):
         """Sample inducing points for interpolation - match config uniform_dist_min/max"""
         return jax.random.uniform(key, (batch_size, self.num_interpolation_points, 2), 
-                                 minval=jnp.array([-0.4, -10]), # Match config: uniform_dist_min: [-0.4, -10]
-                                 maxval=jnp.array([0.4, 10]))   # Match config: uniform_dist_max: [0.4, 10]
+                                 minval=self.control_min, 
+                                 maxval=self.control_max) 
 
     def _sample_full_sequences(self, key, batch_size, warmstart_sequence=None):
         """Sample full control sequences - with optional warmstart"""
@@ -400,15 +409,15 @@ class RPGDJaxSafetyFilter(template_planner):
             sequences = base_sequences + noise
         else:
             # Original initialization: Start with straight steering (0) and moderate acceleration (1 m/s²)
-            base_control = jnp.array([0.0, 1.0])
+            base_control = jnp.array([0.0, self.base_accel])
             # Add some noise around this base for exploration
             noise = jax.random.normal(key, (batch_size, self.horizon, 2)) * jnp.array([0.1, 0.5])
             sequences = jnp.tile(base_control, (batch_size, self.horizon, 1)) + noise
         
         # Clip to valid bounds
         return jnp.clip(sequences, 
-                       jnp.array([-0.4, -10]), # Match config: uniform_dist_min: [-0.4, -10]
-                       jnp.array([0.4, 10]))   # Match config: uniform_dist_max: [0.4, 10]
+                       self.control_min, 
+                       self.control_max) 
 
     def _initialize_or_resample_full_sequences(self, key, current_state=None, waypoints=None):
         """Initialize full sequences or resample non-elite ones (no interpolation)"""
@@ -440,8 +449,8 @@ class RPGDJaxSafetyFilter(template_planner):
         noise = jax.random.normal(key, base.shape) * jnp.array([0.06, 0.8])
         sequences = jnp.clip(
             base + noise,
-            jnp.array([-0.4, -10.0]),
-            jnp.array([0.4, 10.0]),
+            self.control_min,
+            self.control_max,
         )
         return sequences.at[0].set(base[0])
 
@@ -466,7 +475,7 @@ class RPGDJaxSafetyFilter(template_planner):
         noise = jax.random.normal(key1, (self.elite_size, shift_steps, 2)) * 0.1
         last_controls = jnp.tile(self.elite_plans[:, -1:, :], (1, shift_steps, 1))
         shifted_elite = shifted_elite.at[:, -shift_steps:].set(
-            jnp.clip(last_controls + noise, jnp.array([-0.4, -10]), jnp.array([0.4, 10]))
+            jnp.clip(last_controls + noise, self.control_min, self.control_max)
         )
         
         # Add new random sequences
@@ -508,7 +517,7 @@ class RPGDJaxSafetyFilter(template_planner):
         key1, key2 = jax.random.split(key)
         noise = jax.random.normal(key1, self.elite_plans.shape) * 0.1  # Small exploration noise
         shifted_elite = jnp.clip(self.elite_plans + noise, 
-                               jnp.array([-0.4, -10]), jnp.array([0.4, 10]))  # Match config bounds
+                               self.control_min, self.control_max)
         
         # Add new random inducing points
         num_new = self.batch_size - self.elite_size
@@ -787,7 +796,8 @@ def rpgd_process_observation_jax(state, Q_batch_sequence, batch_size, horizon, c
                                translational_smoothness_weight=0.1,
                                gradient_steps=5,
                                adam_m=None, adam_v=None, adam_step=0,
-                               state_history=None, control_history=None):
+                               state_history=None, control_history=None,
+                               control_min=None, control_max=None):
     """
     RPGD Step 2: Gradient optimization - SIMPLIFIED to match original exactly
     NO interpolation (period_interpolation_inducing_points: 1 means no interpolation)
@@ -852,7 +862,7 @@ def rpgd_process_observation_jax(state, Q_batch_sequence, batch_size, horizon, c
         Q_batch_new = Q_batch - learning_rate * m_hat / (jnp.sqrt(v_hat) + eps)
         
         # Clip to bounds (match config uniform_dist_min/max)
-        Q_batch_new = jnp.clip(Q_batch_new, jnp.array([-0.4, -10]), jnp.array([0.4, 10]))
+        Q_batch_new = jnp.clip(Q_batch_new, control_min, control_max)
         
         return (Q_batch_new, m_new, v_new, t), None
     

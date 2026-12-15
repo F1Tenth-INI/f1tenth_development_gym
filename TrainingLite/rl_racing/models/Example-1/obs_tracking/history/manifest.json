@@ -1,0 +1,182 @@
+[
+  {
+    "obs_seen": 10010,
+    "obs_dim": 92,
+    "hist_sample_count": 10010,
+    "path": "snapshot_10010.json"
+  },
+  {
+    "obs_seen": 20034,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_20034.json"
+  },
+  {
+    "obs_seen": 30042,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_30042.json"
+  },
+  {
+    "obs_seen": 40056,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_40056.json"
+  },
+  {
+    "obs_seen": 50058,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_50058.json"
+  },
+  {
+    "obs_seen": 60068,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_60068.json"
+  },
+  {
+    "obs_seen": 70072,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_70072.json"
+  },
+  {
+    "obs_seen": 80085,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_80085.json"
+  },
+  {
+    "obs_seen": 90104,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_90104.json"
+  },
+  {
+    "obs_seen": 100119,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_100119.json"
+  },
+  {
+    "obs_seen": 110123,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_110123.json"
+  },
+  {
+    "obs_seen": 120123,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_120123.json"
+  },
+  {
+    "obs_seen": 130128,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_130128.json"
+  },
+  {
+    "obs_seen": 140154,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_140154.json"
+  },
+  {
+    "obs_seen": 150157,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_150157.json"
+  },
+  {
+    "obs_seen": 160163,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_160163.json"
+  },
+  {
+    "obs_seen": 170163,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_170163.json"
+  },
+  {
+    "obs_seen": 180179,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_180179.json"
+  },
+  {
+    "obs_seen": 190201,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_190201.json"
+  },
+  {
+    "obs_seen": 200218,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_200218.json"
+  },
+  {
+    "obs_seen": 210228,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_210228.json"
+  },
+  {
+    "obs_seen": 220243,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_220243.json"
+  },
+  {
+    "obs_seen": 230253,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_230253.json"
+  },
+  {
+    "obs_seen": 240265,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_240265.json"
+  },
+  {
+    "obs_seen": 250293,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_250293.json"
+  },
+  {
+    "obs_seen": 260299,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_260299.json"
+  },
+  {
+    "obs_seen": 270321,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_270321.json"
+  },
+  {
+    "obs_seen": 280326,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_280326.json"
+  },
+  {
+    "obs_seen": 290330,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_290330.json"
+  },
+  {
+    "obs_seen": 299950,
+    "obs_dim": 92,
+    "hist_sample_count": 20000,
+    "path": "snapshot_299950.json"
+  }
+]

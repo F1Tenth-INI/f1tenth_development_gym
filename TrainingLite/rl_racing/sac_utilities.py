@@ -77,6 +77,17 @@ class SacUtilities:
     )
 
     @staticmethod
+    def action_denorm() -> np.ndarray:
+        """Policy output [-1, 1] -> [steering rad, throttle m/s^2, brake m/s^2]: Settings.SAC_ACTION_DENORM,
+        or else the controller car file's steering lock and a_max / -a_min."""
+        denorm = getattr(Settings, "SAC_ACTION_DENORM", None)
+        if denorm is not None:
+            return np.asarray(denorm, dtype=np.float32)
+        from utilities.car_files.vehicle_parameters import VehicleParameters
+        vp = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE)
+        return np.array([max(-vp.s_min, vp.s_max), vp.a_max, -vp.a_min], dtype=np.float32)
+
+    @staticmethod
     def make_obs_space_from_dim(obs_dim: int, low: float = -1.0, high: float = 1.0) -> spaces.Box:
         """
         Create a Box observation space with the given dimension.
@@ -118,7 +129,9 @@ class SacUtilities:
                      train_freq=1
                      ) -> SAC:
         # policy_kwargs = dict[str, list[int] | float](net_arch=[256, 256], activation_fn=torch.nn.Tanh)
-        policy_kwargs = dict[str, list[int] | float](net_arch=[256, 256], activation_fn=torch.nn.ReLU)
+        activation = str(getattr(Settings, "SAC_ACTIVATION", "relu")).lower()
+        activation_fn = {"relu": torch.nn.ReLU, "tanh": torch.nn.Tanh}[activation]
+        policy_kwargs = dict[str, list[int] | float](net_arch=[256, 256], activation_fn=activation_fn)
 
         # policy_kwargs = dict(net_arch=[256, 256], activation_fn=torch.nn.Tanh)
         # policy_kwargs = dict[str, list[int] | float](net_arch=[256, 256], activation_fn=torch.nn.Tanh, log_std_init=-3.5)
@@ -139,7 +152,15 @@ class SacUtilities:
                     buffer_size=buffer_size,
                     device=device,
                     batch_size=batch_size,
+                    target_entropy=getattr(Settings, "SAC_TARGET_ENTROPY", None) or "auto",
                 )
+        init_log_std = getattr(Settings, "SAC_INIT_LOG_STD", None)
+        if init_log_std is not None:
+            # SB3 ignores log_std_init without gSDE: start the state-dependent log-std head near a
+            # constant instead (smaller initial exploration noise).
+            with torch.no_grad():
+                model.actor.log_std.weight.mul_(0.01)
+                model.actor.log_std.bias.fill_(float(init_log_std))
         return model
     
     @staticmethod
@@ -729,13 +750,13 @@ class IngestStatsTracker:
             csv.DictWriter(f, fieldnames=self.HEADER).writerow(row)
 
         log_every = max(1, int(getattr(Settings, "LEARNER_INGEST_LOG_EVERY_BATCHES", 5)))
-        if Settings.LEARNER_SERVER_DEBUG or (self._batch_count % log_every) == 0:
-            print(
-                "[server] Ingest batch "
-                f"size={row['batch_size']} mean_r={row['batch_mean_reward']:.3f} "
-                f"done={row['batch_done_count']} replay={row['replay_buffer_size']} "
-                f"episodes_total={row['episodes_completed_total']}"
-            )
+        # if Settings.LEARNER_SERVER_DEBUG or (self._batch_count % log_every) == 0:
+        #     print(
+        #         "[server] Ingest batch "
+        #         f"size={row['batch_size']} mean_r={row['batch_mean_reward']:.3f} "
+        #         f"done={row['batch_done_count']} replay={row['replay_buffer_size']} "
+        #         f"episodes_total={row['episodes_completed_total']}"
+        #     )
 
 
 class EpisodeLogTracker:
@@ -1287,20 +1308,25 @@ class NStepReturnAssembler:
         ret = 0.0
         discount = 1.0
         done = False
+        timeout = False
         last = first
         for i in range(n):
             last = window[i]
             ret += discount * float(last["reward"])
             if last.get("done"):
                 done = True
+                timeout = bool(last.get("timeout", False))
                 break
             discount *= float(gamma)
+        # A timeout tuple bootstraps from s_{t+k} with γ^k; the replay buffer only stores a fixed
+        # gamma_n, so the k < n tail windows of a timeout are slightly mis-discounted (minor).
         return {
             "obs": first["obs"],
             "action": first["action"],
             "next_obs": last["next_obs"],
             "reward": float(ret),
             "done": bool(done),
+            "timeout": timeout,
             "info": first.get("info", {}) or {},
             "actor_id": first.get("actor_id", -1),
             "episode_id": first.get("episode_id", 0),
