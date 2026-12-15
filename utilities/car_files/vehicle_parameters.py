@@ -32,9 +32,6 @@ class VehicleParameters:
     c_rr: float  # Rolling resistance coefficient (dimensionless)
     v_dead: float  # Velocity deadband for smooth sign [m/s]
     curve_resistance_factor: float  # Extra longitudinal drag scaling with lateral tire load
-    brake_multiplier: float  # Sim-only ESC scale on commanded braking; the controller does not cancel it
-    accel_multiplier: float  # Sim-only ESC scale on commanded acceleration; the controller does not cancel it
-    steering_multiplier: float  # Scales commanded steering angle (values < 1 reduce steering)
     imu_x: float  # IMU offset from rear axle, body x forward [m]
     imu_y: float  # IMU offset from rear axle, body y left [m]
     lidar_x: float  # Lidar (scan origin) ahead of base_link, body x [m]; physical cars: tf base_link -> laser
@@ -49,7 +46,7 @@ class VehicleParameters:
     speed_to_erpm_gain: float  # VESC ERPM gain [ERPM/(m/s)]
     speed_to_erpm_offset: float  # VESC ERPM offset at zero speed [ERPM]
 
-    def __init__(self, param_file_name='gym_car_parameters.yml'):
+    def __init__(self, param_file_name='sim1_car_parameters.yml'):
         class_variable_names = list(VehicleParameters.__annotations__.keys())
         optional_defaults = {
           
@@ -75,7 +72,7 @@ class VehicleParameters:
         return {k: getattr(self, k) for k in self.__annotations__}
 
     def to_np_array(self):
-        """Flat array consumed by dynamic_model_pacejka_jax (indices 0-31)."""
+        """Flat array consumed by dynamic_model_pacejka_jax and MPPICpp's CarParams (indices 0-28)."""
         return np.array([
             self.mu,
             self.lf,
@@ -106,9 +103,6 @@ class VehicleParameters:
             self.c_rr,
             self.v_dead,
             self.curve_resistance_factor,
-            self.brake_multiplier,
-            self.accel_multiplier,
-            self.steering_multiplier,
         ], dtype=np.float32)
 
 

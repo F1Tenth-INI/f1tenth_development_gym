@@ -23,7 +23,7 @@ for suffix in ${SUFFIXES}; do
     --SAC_CHECKPOINT_FREQUENCY 30000 \
     --SIMULATION_LENGTH 300000 \
     --MAX_SIM_FREQUENCY 250 \
-    --ENV_CAR_PARAMETER_FILE gym_car_parameters.yml \
+    --ENV_CAR_PARAMETER_FILE sim1_car_parameters.yml \
     --save_replay_buffer True \
     --SIM_ODE_IMPLEMENTATION jax_pacejka \
     --save-model-name "Example-1-jax${suffix}"
@@ -43,7 +43,7 @@ for suffix in ${SUFFIXES}; do
     --SAC_CHECKPOINT_FREQUENCY 10000 \
     --SIMULATION_LENGTH 300000 \
     --MAX_SIM_FREQUENCY 250 \
-    --ENV_CAR_PARAMETER_FILE gym_car_parameters.yml \
+    --ENV_CAR_PARAMETER_FILE sim1_car_parameters.yml \
     --save_replay_buffer True \
     --SIM_ODE_IMPLEMENTATION ODE_TF \
     --save-model-name "Example-1-tf-${suffix}"

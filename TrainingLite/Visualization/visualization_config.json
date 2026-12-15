@@ -16,6 +16,6 @@
   "selected_other_data": [],
   "comparison_start_index": 500,
   "default_car_model": "Pure Pacejka Model",
-  "default_car_parameters": "yokomo1_car_parameters_ipz_fitted.yml",
+  "default_car_parameters": "sim1_car_parameters.yml",
   "theme": "dark"
 }

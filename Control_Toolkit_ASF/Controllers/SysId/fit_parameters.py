@@ -16,11 +16,18 @@ grid search.
 
     python -m Control_Toolkit_ASF.Controllers.SysId.fit_parameters \\
         --csv ExperimentRecordings/Sysid/<run>.csv \\
-        --car-params yokomo1_car_parameters.yml \\
-        [--truth sysid_truth_car_parameters.yml]    # simulation test: compare with the known answer
-        [--out yokomo1_sysid]                       # writes utilities/car_files/yokomo1_sysid_car_parameters.yml
+        --car-params ini1_car_parameters.yml \\
+        [--truth <car file that generated the data>]  # simulation test: compare with the known answer
+        [--out ini1_new]                              # writes utilities/car_files/ini1_new_car_parameters.yml
+                                                      # (review it, then merge it into ini1_car_parameters.yml)
 
 On the real car v_y comes from the EKF and is poor; use ``--vy-weight 0`` there.
+
+The car model takes physical inputs (wheel angle, acceleration). The fit also estimates
+the actuator calibration (real / commanded steering, acceleration and braking:
+``steer_calib``, ``accel_calib``, ``brake_calib``). These are not car parameters and are
+not written to the car file: the script prints how to correct the low-level controller
+(vesc.yaml) so that they become 1.
 """
 
 from __future__ import annotations
@@ -52,7 +59,12 @@ from utilities.state_utilities import STATE_VARIABLES  # noqa: E402
 
 CAR_FILES = os.path.join(GYM_ROOT, "utilities", "car_files")
 
-# name -> (index in VehicleParameters.to_np_array(), log-bound factor)
+# The fitted vector is VehicleParameters.to_np_array() (N_CAR entries) followed by the actuator calibration
+N_CAR = 29
+I_STEER_CALIB, I_ACCEL_CALIB, I_BRAKE_CALIB = N_CAR, N_CAR + 1, N_CAR + 2
+CALIBRATION = {"steer_calib": I_STEER_CALIB, "accel_calib": I_ACCEL_CALIB, "brake_calib": I_BRAKE_CALIB}
+
+# name -> (index in the fitted vector, log-bound factor)
 FIT_PARAMETERS = {
     "mu": (0, 2.0),
     "I_z": (5, 4.0),
@@ -66,9 +78,9 @@ FIT_PARAMETERS = {
     "sv_max": (19, 4.0),  # servo rate limit; sv_min is scaled by the same factor
     "s_max": (17, 2.0),  # s_min is scaled by the same factor (keeps an asymmetric lock)
     "c_rr": (26, 4.0),
-    "brake_multiplier": (29, 3.0),
-    "accel_multiplier": (30, 3.0),
-    "steering_multiplier": (31, 2.0),
+    "steer_calib": (I_STEER_CALIB, 2.0),
+    "accel_calib": (I_ACCEL_CALIB, 3.0),
+    "brake_calib": (I_BRAKE_CALIB, 3.0),
 }
 # A parameter whose nominal value is 0 cannot be fitted in log space: give it bound None to fit it
 # additively, p = base + ADDITIVE_SCALE * theta, kept >= 0 (e.g. "steering_diff_low": (25, None)).
@@ -145,14 +157,28 @@ def window_arrays(runs, windows, horizon, delay):
 
 
 # ---------------------------------------------------------------------- model
+def with_calibration(car_params):
+    """Fitted vector: car parameters followed by the actuator calibration (1 = calibrated)."""
+    return np.concatenate([np.asarray(car_params, dtype=np.float64), np.ones(len(CALIBRATION))])
+
+
+def physical_inputs(params, U):
+    """Commands -> what the actuators really did, with the calibration in the fitted vector."""
+    steer = U[..., 0] * params[I_STEER_CALIB]
+    accel = U[..., 1] * jnp.where(U[..., 1] >= 0.0, params[I_ACCEL_CALIB], params[I_BRAKE_CALIB])
+    return jnp.stack([steer, accel], axis=-1)
+
+
 def build_simulator(dt, ode_model):
     def rollout(params, x0, U):
+        car = params[:N_CAR]
+        U = physical_inputs(params, U)
         # The steering angle is not measured on the car: start at the steady servo angle of the last command
-        delta0 = jnp.clip(x0[I_STEER] * params[31], params[16], params[17])
+        delta0 = jnp.clip(x0[I_STEER] * params[I_STEER_CALIB], car[16], car[17])
         x0 = x0.at[I_STEER].set(delta0)
 
         def step(x, u):
-            x = car_dynamics_pacejka_jax(x, u, params, dt, intermediate_steps=4, ode_model=ode_model)
+            x = car_dynamics_pacejka_jax(x, u, car, dt, intermediate_steps=4, ode_model=ode_model)
             return x, x[jnp.array(OUT_IDX)]
 
         _, ys = jax.lax.scan(step, x0, U)
@@ -246,8 +272,8 @@ def main():
     H = max(2, int(round(args.horizon / dt)))
     ode_model = Settings.ODE_MODEL_OF_CAR_DYNAMICS
     sim = build_simulator(dt, ode_model)
-    nominal = VehicleParameters(args.car_params).to_np_array().astype(np.float64)
-    truth = VehicleParameters(args.truth).to_np_array().astype(np.float64) if args.truth else None
+    nominal = with_calibration(VehicleParameters(args.car_params).to_np_array())
+    truth = with_calibration(VehicleParameters(args.truth).to_np_array()) if args.truth else None
     total = sum(len(r["u"]) for r in runs) * dt
     print(f"{len(runs)} recording(s), {total:.0f} s at {1 / dt:.0f} Hz, windows of {H} steps, model {ode_model}")
 
@@ -316,6 +342,7 @@ def main():
         print(f"  {label:8s} " + "  ".join(f"{v:.3f}" for v in pr.rmse(np.zeros(0), *val)))
 
     tire_report(runs, delay, rows, args.plot)
+    calibration_report(fitted)
 
     if args.out:
         out_file = f"{args.out}_car_parameters.yml"
@@ -323,12 +350,33 @@ def main():
             fitted["s_min"] = float(fitted_params[16])
         if "sv_max" in fitted:
             fitted["sv_min"] = float(fitted_params[18])
-        write_parameter_file(args.car_params, out_file, fitted, delay * dt, ", ".join(os.path.basename(c) for c in args.csv))
+        car_fitted = {n: v for n, v in fitted.items() if n not in CALIBRATION}
+        write_parameter_file(args.car_params, out_file, car_fitted, delay * dt, ", ".join(os.path.basename(c) for c in args.csv))
         print(f"\nwrote utilities/car_files/{out_file}")
 
     if args.plot:
         plot_validation(args.plot, sim, val, H, dt, [(l, p) for l, p in rows])
         print(f"wrote {args.plot}")
+
+
+def calibration_report(fitted: dict):
+    """The actuator calibration belongs in the low-level controller, not in the car file."""
+    cal = {n: fitted[n] for n in CALIBRATION if n in fitted}
+    if not cal:
+        return
+    print("\nactuator calibration, real / commanded (1 = the low-level controller is calibrated):")
+    for n, v in cal.items():
+        print(f"  {n:12s} {v:.4g}")
+    fixes = []
+    if "steer_calib" in cal:
+        fixes.append(f"steering_angle_to_servo_gain  / {cal['steer_calib']:.4g}  (same gain in vesc_to_odom)")
+    if "accel_calib" in cal:
+        fixes.append(f"acceleration_to_current_gain  / {cal['accel_calib']:.4g}")
+    if "brake_calib" in cal:
+        fixes.append(f"deceleration_to_current_gain  / {cal['brake_calib']:.4g}")
+    print("  if not ~1, correct racecar/config/<car>/vesc.yaml (f1tenth_system), then record and fit again:")
+    for f in fixes:
+        print(f"    {f}")
 
 
 def slip_angles(runs, delay, p):
@@ -341,7 +389,7 @@ def slip_angles(runs, delay, p):
         vy = x[:, STATE_COLUMNS.index("linear_vel_y")]
         yr = x[:, STATE_COLUMNS.index("angular_vel_z")]
         u = np.roll(r["u"][:, 0], delay)
-        delta = np.clip(u * p[31], p[16], p[17])
+        delta = np.clip(u * p[I_STEER_CALIB], p[16], p[17])
         ok = vx > 1.5  # below ~1.75 m/s the model is mostly kinematic: no tyre forces
         a_f = delta - np.arctan((vy + lf * yr) / np.maximum(vx, 0.1))
         a_r = -np.arctan((vy - lr * yr) / np.maximum(vx, 0.1))

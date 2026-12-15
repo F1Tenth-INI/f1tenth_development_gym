@@ -31,11 +31,14 @@ class RewardCalculator:
 
 
         # Weights
-        self.w_crash = 10
-        self.w_progress = 1.0   # per meter of along-track progress
+        self.w_crash = 15
+        # Per meter of along-track progress. Before 6ff4c0de the Frenet progress s was integrated
+        # twice per control step, so Example-1 and older models trained with an effective 2.0.
+        self.w_progress = float(getattr(Settings, "SAC_PROGRESS_WEIGHT"))
         self.w_lateral_error = 0.05   # per meter cross-track error penalty
-        self.w_d_steering = 1.5
-        self.w_d_acceleration = 0.1
+        self.w_heading_error = float(getattr(Settings, "SAC_W_HEADING_ERROR", 0.0))  # per rad |e| to raceline
+        self.w_d_steering = float(getattr(Settings, "SAC_W_D_STEERING"))
+        self.w_d_acceleration = float(getattr(Settings, "SAC_W_D_ACCELERATION"))
         self.w_speed_cap = 0.0 # 0.3
         self.w_proximity = 0.0
         self.w_slip = 0.0  # f8e3040 baseline had no slip term; set >0 for low-slip driving
@@ -172,12 +175,20 @@ class RewardCalculator:
         wp_distance_penalty = -self.w_lateral_error * abs(d)
         reward += wp_distance_penalty
 
+        # Heading error to raceline (Frenet e, wrapped to [-pi, pi]) [rad]
+        heading_error_penalty = -self.w_heading_error * abs(e)
+        reward += heading_error_penalty
 
-        # Penalize d_control for smooth control
+        # Penalize d_control for smooth control. Uses the planner's own command (before
+        # CBF/MPC filters and control noise): noise is not the agent's doing, and filter
+        # corrections are already penalized by cbf_penalty / mpc_penalty.
         d_action_penality = 0.0
 
+        planner_control = controller_obs.get("planner_control")
         control_history = np.asarray(controller_obs.get("control_history", []))
-        if len(control_history) > 0:
+        if planner_control is not None:
+            action = np.asarray(planner_control, dtype=np.float64)
+        elif len(control_history) > 0:
             action = np.asarray(control_history[-1], dtype=np.float64)
         else:
             action = np.zeros(2, dtype=np.float64)
@@ -266,6 +277,7 @@ class RewardCalculator:
             "progress": float(progress_reward),
             "crash_reward": float(crash_penalty),
             "wp_distance_penalty": float(wp_distance_penalty),
+            "heading_error_penalty": float(heading_error_penalty),
             "d_action_penality": float(d_action_penality),
             "speed_cap_penalty": float(speed_cap_penalty),
             "proximity_penalty": float(proximity_penalty),

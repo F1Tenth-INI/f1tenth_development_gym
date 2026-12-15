@@ -26,10 +26,13 @@ H = 25                             # horizon: 25 samples = 1.0 s
 PRE = 10                           # servo pre-roll samples (0.4 s)
 BLOCK = 250                        # 10 s blocks for the interleaved train / validation split
 
-# Index of each fitted parameter in VehicleParameters.to_np_array()
+# Parameter vector: VehicleParameters.to_np_array() (N_CAR entries), then the actuator calibration
+# (real / commanded braking, acceleration, steering). The calibration is not a car parameter: the car
+# model takes physical inputs, and a calibration != 1 belongs in the low-level controller (vesc.yaml).
+N_CAR = 29
 PARAM_IDX = dict(mu=0, I_z=5, B_f=7, C_f=8, B_r=11, C_r=12, servo_p=15, s_max=17, a_max=21,
-                 c_rr=26, curve_resistance_factor=28, brake_multiplier=29,
-                 accel_multiplier=30, steering_multiplier=31)
+                 c_rr=26, curve_resistance_factor=28, brake_calib=29, accel_calib=30, steer_calib=31)
+CALIBRATION = ("brake_calib", "accel_calib", "steer_calib")
 REQUIRED_COLUMNS = ["angular_vel_z", "linear_vel_x", "pose_x", "pose_y", "pose_theta",
                     "angular_control_executed", "translational_control_executed"]
 
@@ -92,6 +95,7 @@ def build_rollout(mod, ode_model="ODE:ks_pacejka"):
     def one(s0, u, pre, p):
         lf, lr = p[1], p[2]
         servo_p, s_min, s_max, sv_min, sv_max, mult = p[15], p[16], p[17], p[18], p[19], p[31]
+        u = jnp.stack([u[:, 0] * mult, u[:, 1] * jnp.where(u[:, 1] >= 0.0, p[30], p[29])], 1)
 
         # servo pre-roll gives the wheel angle at the window start
         def servo(delta, cmd):
@@ -104,7 +108,7 @@ def build_rollout(mod, ode_model="ODE:ks_pacejka"):
         state = jnp.array([r, vx, vy, th, jnp.cos(th), jnp.sin(th), x, y, 0.0, delta0], dtype=jnp.float32)
 
         def body(s, uu):
-            s = step(s, uu, p, DT_SIM, 1, ode_model=ode_model)
+            s = step(s, uu, p[:N_CAR], DT_SIM, 1, ode_model=ode_model)
             return s, s
         _, traj = jax.lax.scan(body, state, u)
         return traj[SUB - 1::SUB]
@@ -159,9 +163,9 @@ def report(rollout, W, p, label=""):
 
 
 def car_params(yml, overrides=None):
-    """VehicleParameters array for `yml` with optional {name: value} overrides (s_max is symmetric)."""
+    """Parameter vector for `yml` (calibration 1) with optional {name: value} overrides (s_max is symmetric)."""
     from utilities.car_files.vehicle_parameters import VehicleParameters
-    p = VehicleParameters(yml).to_np_array()
+    p = np.concatenate([VehicleParameters(yml).to_np_array(), np.ones(len(CALIBRATION), np.float32)])
     for n, v in (overrides or {}).items():
         p[PARAM_IDX[n]] = v
     p[16] = -p[17]

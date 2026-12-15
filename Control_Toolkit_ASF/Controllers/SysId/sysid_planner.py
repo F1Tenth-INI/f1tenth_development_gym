@@ -8,13 +8,13 @@ The program (``SYSID_PROGRAM = "full"``), in order, first counter-clockwise:
 
 1. warm-up lap on the main circle (largest circle with ``SYSID_WALL_MARGIN`` to the walls)
 2. kinematic laps at 0.8 m/s on three radii and one lap at full steering lock
-   -> steering gain (``steering_multiplier``) and lock (``s_max``)
+   -> steering calibration (command vs. kinematic wheel angle) and lock (``s_max``)
 3. speed staircases on the main and an inner circle up to the grip limit
    -> understeer gradient, tyre curves, ``mu``
 4. random steering steps on top of the circle tracker at three speeds
    -> yaw inertia ``I_z``, cornering stiffness, servo speed
 5. acceleration / braking / coasting pulses
-   -> ``accel_multiplier``, ``brake_multiplier``, ``c_rr``
+   -> acceleration / braking calibration of the low-level controller, ``c_rr``
 6. large, fast steering doublets at high lateral load (like an MPC's corrections in hard corners)
 7. figure eight to change direction, then 2-4 and 6 clockwise (left/right asymmetry, steering offset)
 
@@ -71,12 +71,9 @@ class SysIdPlanner(template_planner):
         super().__init__()
         Settings.RECORDING_FOLDER = getattr(Settings, "SYSID_RECORDING_FOLDER", "./ExperimentRecordings/Sysid/")
 
-        # Nominal model: only used for feedforward and for converting accelerations into commands
+        # Nominal model: only used for feedforward. Commands are physical (wheel angle, acceleration).
         vp = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE)
         self.l_wb = float(vp.lf + vp.lr)
-        self.steer_mult = float(vp.steering_multiplier)
-        self.accel_mult = float(vp.accel_multiplier)
-        self.brake_mult = float(vp.brake_multiplier)
         self.c_rr = float(vp.c_rr)
         self.mu_nominal = float(vp.mu)
         # kinematic radius at the steering lock, on the side that locks first
@@ -242,7 +239,7 @@ class SysIdPlanner(template_planner):
                     print(f"SysId: {TRANSIENT_MAX_RADIUS_ERROR} m off the circle at amplitude {amp} and {v} m/s, "
                           f"skipping larger doublets at this speed")
                     yield from self._drive(circle, v=1.0, duration=6.0, name=f"{tag}_transients_recover",
-                                           accel_command=lambda s: self._accel_to_command(-1.5)
+                                           accel_command=lambda s: -1.5
                                            if s[LINEAR_VEL_X_IDX] > 1.3 else None,
                                            until=lambda s, c=circle: s[LINEAR_VEL_X_IDX] < 1.3
                                            and abs(self._radius_error(c, s)) < 0.1)
@@ -321,7 +318,7 @@ class SysIdPlanner(template_planner):
             v += 0.25
         # Gentle braking: hard braking would use up the grip the car needs to come back onto the circle
         yield from self._drive(circle, v=1.0, name=f"{name}_recover", duration=6.0,
-                               accel_command=lambda s: self._accel_to_command(-1.5) if s[LINEAR_VEL_X_IDX] > 1.3 else None,
+                               accel_command=lambda s: -1.5 if s[LINEAR_VEL_X_IDX] > 1.3 else None,
                                until=lambda s: s[LINEAR_VEL_X_IDX] < 1.3 and abs(self._radius_error(circle, s)) < 0.1)
         self.radius_integral = 0.0
 
@@ -352,7 +349,7 @@ class SysIdPlanner(template_planner):
             if self.t >= self._phase_start + 2.0:  # the speed PI has settled
                 held.append(cmd[1])
             yield cmd
-        u_hold = float(np.median(held)) if held else self._accel_to_command(self.c_rr * G)
+        u_hold = float(np.median(held)) if held else self.c_rr * G
         print(f"SysId: command to hold {v_mid:.2f} m/s on R={circle.r:.2f} m: {u_hold:.3f}")
         levels = ((1.0, -1.0), (4.0, -4.0)) if quick else ((1.0, -1.0), (2.5, -2.5), (4.0, -4.0), (2.0, 0.0))
         stall = {"n": 0}
@@ -366,13 +363,13 @@ class SysIdPlanner(template_planner):
             for _ in range(2):
                 stall["n"] = 0
                 yield from self._drive(circle, v=v_lo, name=f"{name}_accel_{a_up}",
-                                       accel_command=lambda s, a=a_up: u_hold + a / self.accel_mult,
+                                       accel_command=lambda s, a=a_up: u_hold + a,
                                        until=reached_or_stalled, duration=6.0)
                 if self.state[LINEAR_VEL_X_IDX] < v_lo:  # stalled: get back to speed before the next pulse
                     yield from self._drive(circle, v=v_lo + 0.3, duration=3.0, name=f"{name}_recover")
                 label = "coast" if a_down == 0.0 else f"brake_{a_down}"
                 yield from self._drive(circle, v=v_lo, name=f"{name}_{label}",
-                                       accel_command=lambda s, a=a_down: self._accel_to_command(a) if a else 0.0,
+                                       accel_command=lambda s, a=a_down: a,
                                        until=lambda s: s[LINEAR_VEL_X_IDX] <= v_lo, duration=8.0)
         yield from self._drive(circle, v=1.0, duration=2.0, name=f"{name}_recover")
 
@@ -419,7 +416,7 @@ class SysIdPlanner(template_planner):
             th = float(s[POSE_THETA_IDX])
             local_y = -math.sin(th) * dx + math.cos(th) * dy
             kappa = 2.0 * local_y / max(dx * dx + dy * dy, 1e-3)
-            steer = math.atan(self.l_wb * kappa) / self.steer_mult
+            steer = math.atan(self.l_wb * kappa)
             yield float(np.clip(steer, -STEER_CMD_LIMIT, STEER_CMD_LIMIT)), self._speed_command(v)
 
     def _change_direction(self):
@@ -438,7 +435,7 @@ class SysIdPlanner(template_planner):
         while self.state[LINEAR_VEL_X_IDX] > 0.05:
             if check:
                 self._check_safety(None)
-            yield self._circle_steer(circle), self._accel_to_command(-brake)
+            yield self._circle_steer(circle), -brake
         for _ in range(int(0.5 / self.dt)):
             yield 0.0, 0.0
 
@@ -459,7 +456,7 @@ class SysIdPlanner(template_planner):
         if abs(e) < 0.4 and v > 0.5:
             self.radius_integral = float(np.clip(self.radius_integral + e * self.dt, -1.0, 1.0))
         kappa += c.direction * 0.6 * self.radius_integral
-        return math.atan(self.l_wb * kappa) / self.steer_mult
+        return math.atan(self.l_wb * kappa)
 
     def _speed_command(self, v_ref: float) -> float:
         v = float(self.state[LINEAR_VEL_X_IDX])
@@ -468,11 +465,7 @@ class SysIdPlanner(template_planner):
         err = self.v_ref_filtered - v
         self.speed_integral = float(np.clip(self.speed_integral + err * self.dt, -2.0, 2.0))
         a = 2.0 * err + 1.0 * self.speed_integral + self.c_rr * G
-        return self._accel_to_command(float(np.clip(a, -3.0, 3.0)))
-
-    def _accel_to_command(self, a: float) -> float:
-        """Physical acceleration -> command, with the nominal multipliers."""
-        return a / self.accel_mult if a >= 0.0 else a / self.brake_mult
+        return float(np.clip(a, -3.0, 3.0))
 
     # ------------------------------------------------------------- safety
     def _check_safety(self, circle: Optional[Circle]):

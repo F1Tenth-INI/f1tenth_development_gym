@@ -118,12 +118,12 @@ class MPPILitePlanner(template_planner):
             self.car_params_array[0] = Settings.FRICTION_FOR_CONTROLLER
 
         # Commands beyond these limits saturate in the car model (steering angle limit, acceleration and
-        # friction limits after the multipliers). Sampling outside them only makes the plan drift.
+        # friction limits). Sampling outside them only makes the plan drift.
         vp = VehicleParameters(Settings.CONTROLLER_CAR_PARAMETER_FILE)
         mu = float(self.car_params_array[0])
-        steering_limit = vp.s_max / vp.steering_multiplier
-        accel_limit = min(vp.a_max, mu * vp.g) / vp.accel_multiplier
-        brake_limit = max(vp.a_min, -mu * vp.g) / vp.brake_multiplier
+        steering_limit = vp.s_max
+        accel_limit = min(vp.a_max, mu * vp.g)
+        brake_limit = max(vp.a_min, -mu * vp.g)
         
         # Ensure car params are on the selected device
         with jax.default_device(self.default_device):

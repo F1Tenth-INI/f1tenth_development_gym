@@ -3,7 +3,7 @@ class Settings():
 
     ## Environment ##
     ENVIRONMENT_NAME = 'Car'  # Car or Quadruped
-    ENV_CAR_PARAMETER_FILE = "yokomo1_car_parameters.yml" # Car parameters for simulated car (per car: gym_settings_override.yaml)
+    ENV_CAR_PARAMETER_FILE = "sim1_car_parameters.yml" # sim1 (sim / CI), ini1, ini2. Car parameters for simulated car (per car: gym_settings_override.yaml)
     SIM_ODE_IMPLEMENTATION = "jax_pacejka"  # Use the implementation  'jax_pacejka' or 'jit_Pacejka' or 'residual': For fast simulation / 'ODE_TF': For SI_Toolkit batch model thats also used in mpc
     CAR_NAME = "yokomo1"  # per car: racecar/config/<car>/gym_settings_override.yaml
 
@@ -68,7 +68,7 @@ class Settings():
     NUMBER_OF_OPPONENTS = 0
     # YAML in utilities/car_files for opponent physics, size, and collision.
     # None uses ENV_CAR_PARAMETER_FILE.
-    OPPONENT_CAR_PARAMETER_FILE = "ini_car_parameters.yml"
+    OPPONENT_CAR_PARAMETER_FILE = None
 
     OPPONENTS_CONTROLLER = 'pp'
     OPPONENTS_VEL_FACTOR = 0.6
@@ -241,7 +241,7 @@ class Settings():
     PP_USE_CURVATURE_CORRECTION = False
     PP_WAYPOINT_VELOCITY_FACTOR = 1.0
     PP_LOOKAHEAD_DISTANCE = 1.62461887897713965  # lookahead distance [m], Seems not used
-    PP_VEL2LOOKAHEAD = 0.6  # None for fixed lookahead distance (PP_LOOKAHEAD_DISTANCE)
+    PP_VEL2LOOKAHEAD = 0.3  # lookahead [m] per m/s; None for fixed lookahead distance (PP_LOOKAHEAD_DISTANCE). Was 0.6 with the old steering multiplier (1.53x); with physical steering 0.6 runs wide and crashes
     PP_FIXPOINT_FOR_CURVATURE_FACTOR = (0.2, 0.3)  # Second number big - big shortening of the lookahead distance, you can change from 0.2+ (no hyperbolic effect) to 1.0 (lookahead minimal already at minimal curvature)
     PP_NORMING_V_FOR_CURRVATURE = 10.0  # Bigger number - higher velocity required to have effect on shortening of lookahead horizon
     PP_BACKUP_LOOKAHEAD_POINT_INDEX = 1  # Backup should be obsolete after new change
@@ -260,7 +260,7 @@ class Settings():
     SYSID_SPEED_MAX = 4.5             # [m/s] highest speed any maneuver asks for
     SYSID_RECORDING_FOLDER = "./ExperimentRecordings/Sysid/"
 
-    CONTROLLER_CAR_PARAMETER_FILE = "yokomo1_car_parameters.yml"  # per car: gym_settings_override.yaml. Car parameters for future state estimation (might derrive from the GYM_CAR_PARAMETER_FILE) for simulationg "wrong" model
+    CONTROLLER_CAR_PARAMETER_FILE = "sim1_car_parameters.yml"  # per car: gym_settings_override.yaml. Car parameters for future state estimation (might derrive from the GYM_CAR_PARAMETER_FILE) for simulationg "wrong" model
     ODE_MODEL_OF_CAR_DYNAMICS = 'ODE:ks_pacejka'  # Its the model that the predictor uses. Only used for mpc predictions, if ODE predictor chosen
     
     NUM_TRAJECTORIES_TO_PLOT = 20
@@ -389,6 +389,21 @@ class Settings():
     # Simulators run_training.py --auto-start-client launches (actor ids 0..N-1, web render ports
     # WEB_RENDER_PORT + id). The learner stops once all of them have finished.
     SAC_NUM_ACTORS = 1
+    # Hidden-layer activation of actor and critic ("relu" or "tanh"; Example-1 used "tanh").
+    SAC_ACTIVATION = "tanh"
+    # Policy output [-1, 1] -> [steering rad, acceleration m/s^2]. None = from CONTROLLER_CAR_PARAMETER_FILE: [steering lock, a_max, -a_min].
+    # Three values [steer, throttle, brake]: positive longitudinal actions scale with throttle, negative with brake.
+    SAC_ACTION_DENORM = None
+    # Initial log std of the SAC policy noise (None = SB3 default, about 0, i.e. std 1 pre-tanh).
+    SAC_INIT_LOG_STD = None
+    # SAC entropy target (None = SB3 "auto" = -action_dim = -2).
+    SAC_TARGET_ENTROPY = None
+    # Reward per meter of along-track progress (Example-1 effectively trained with 2.0, see RewardCalculator).
+    SAC_PROGRESS_WEIGHT = 1.0
+    SAC_W_D_STEERING = 0.1  # reward penalty per rad of applied steering change per control step
+    SAC_W_D_ACCELERATION = 0.1
+    SAC_W_HEADING_ERROR = 0.05  # reward penalty per rad of |heading error| to the raceline per control step
+    SAC_LOWPASS_ALPHA = 0.9  # control low-pass: 1 = off; None = off in training, model's value (info.yaml) in inference
     # Multi-step TD: critic target uses an n-step return instead of 1-step Bellman.
     # 1 = classic SAC. Typical values 3–5; larger n reduces bias, increases variance.
     SAC_N_STEP = 1

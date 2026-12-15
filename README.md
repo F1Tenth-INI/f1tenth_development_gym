@@ -312,7 +312,7 @@ Vehicle dynamics and geometry are configured via YAML files in `utilities/car_fi
 | `CONTROLLER_CAR_PARAMETER_FILE` | Parameters the **controller / predictor** assumes — can differ to simulate model mismatch |
 | `SIM_ODE_IMPLEMENTATION` | Which dynamics backend `RaceCar` uses |
 
-Available parameter files include `gym_car_parameters.yml`, `yokomo1_car_parameters.yml`, `ini_car_parameters.yml`, `mpc_car_parameters.yml`, and `gym_car_parameters_finetune.yml`.
+There are three parameter files: `sim1_car_parameters.yml` (fixed car for simulation, CI and tests; never updated from measurements), `ini1_car_parameters.yml` and `ini2_car_parameters.yml` (the two physical cars, updated from bench / sysid measurements).
 
 ### Dynamics backends (`SIM_ODE_IMPLEMENTATION`)
 

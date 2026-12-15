@@ -22,7 +22,7 @@ CONTROL_INPUTS = np.sort(['angular_control_calculated', 'translational_control_c
 
 
 ODE_MODEL_OF_CAR_DYNAMICS = 'ODE:ks_pacejka'
-ENV_CAR_PARAMETER_FILE = "gym_car_parameters.yml"
+ENV_CAR_PARAMETER_FILE = "sim1_car_parameters.yml"
 TIMESTEP_SIM = 0.01
 
 
