@@ -73,15 +73,16 @@ if __name__ == "__main__":
             "pp_safety_filter",
             [*base, "--CONTROLLER", "pp", "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0", "--CONTROL_DELAY", "0.0"],
         ),
-        (
-            "mpc",
-            [
-                *base,
-                "--CONTROLLER", "mpc",
-                "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0",
-                "--CONTROL_DELAY", "0.08",
-            ],
-        ),
+        #  MPC from SI toolkit can not handle TF2.18. Reenable when we upgrade SI TOolkit
+        # (
+        #     "mpc",
+        #     [
+        #         *base,
+        #         "--CONTROLLER", "mpc",
+        #         "--GLOBAL_WAYPOINT_VEL_FACTOR", "1.0",
+        #         "--CONTROL_DELAY", "0.08",
+        #     ],
+        # ),
         # Deprecated. Still running on this commit
         # (
         #     "mppi-lite-jax",
