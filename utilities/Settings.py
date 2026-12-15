@@ -266,6 +266,7 @@ class Settings():
     CAMERA_AUTO_FOLLOW = False  # Automatically follow the first car on the map
     RENDER_INFO = True  # Render additional information on the screen
     PRINTING_ON = False
+    PRINT_CONTROL_TIME = False  # print average/max control time (state -> control) every 100 steps
     FLOAT_ON_TOP = False  # Float the rendering window on top of all other windows, implemented for Mac only
 
     KEYBOARD_LISTENER_ON = False

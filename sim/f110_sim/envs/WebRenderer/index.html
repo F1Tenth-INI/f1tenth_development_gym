@@ -1028,6 +1028,7 @@
     let showMap = true;
     let showPositionHistory = false;
     let showTrackBorders = true;
+    let lastTrackBorders = null; // last per-frame track borders ({lines, points})
     let showPolynomialRaceline = true;
     let showCarStateInfo = false;
     let browserPositionHistory = [];
@@ -1368,13 +1369,6 @@
       const globalWaypoints = static.global_waypoints || static.waypoints_global || static.waypoints;
       extendPointsBounds(bounds, globalWaypoints);
       extendPointsBounds(bounds, static.waypoints_alternative);
-      extendPointsBounds(bounds, static.track_border_points);
-      const borderLines = static.track_border_lines;
-      if (Array.isArray(borderLines)) {
-        for (const line of borderLines) {
-          extendPointsBounds(bounds, line);
-        }
-      }
       if (!Number.isFinite(bounds.minX)) {
         bounds.minX = -10;
         bounds.minY = -10;
@@ -1394,11 +1388,8 @@
       return [
         zoom.toFixed(2),
         showMap ? 1 : 0,
-        showTrackBorders ? 1 : 0,
         globalWaypoints?.length || 0,
         static.waypoints_alternative?.length || 0,
-        static.track_border_points?.length || 0,
-        static.track_border_lines?.length || 0,
         mapMeta?.width || 0,
         mapMeta?.height || 0,
         mapImg?.complete ? 1 : 0,
@@ -1465,17 +1456,7 @@
       const globalWaypoints = static.global_waypoints || static.waypoints_global || static.waypoints;
       bakePointsOnLayer(bctx, globalWaypoints, rgb(colors.waypoints, "rgb(64, 190, 255)"), 2.0, bake);
       bakePointsOnLayer(bctx, static.waypoints_alternative, "rgb(170,170,170)", 1.5, bake);
-      if (showTrackBorders) {
-        const borderColor = rgb(colors.track_border, "rgb(255,0,0)");
-        const borderLines = static.track_border_lines;
-        if (Array.isArray(borderLines) && borderLines.length > 0) {
-          for (const borderLine of borderLines) {
-            bakeLineOnLayer(bctx, borderLine, borderColor, 1.6, bake);
-          }
-        } else {
-          bakePointsOnLayer(bctx, static.track_border_points, borderColor, 1.8, bake);
-        }
-      }
+      // Track borders are not baked: they follow the next waypoints and are drawn per frame.
 
       staticLayerBake = bake;
     }
@@ -4055,6 +4036,23 @@
         // Dynamic overlays (per-frame from WebSocket)
         drawPoints(dyn.next_waypoints_alternative, rgb(colors.next_waypoints_alternative, "rgb(127,0,127)"), 2.0, cx, cy);
         drawPoints(dyn.next_waypoints, rgb(colors.next_waypoints, "rgb(0,127,0)"), 2.2, cx, cy);
+        // Track borders change every step (they follow the next waypoints). Frames with a
+        // throttled overlay (WEB_RENDER_OVERLAY_HZ > 0) carry none: keep the last ones.
+        if (Array.isArray(dyn.track_border_lines) || Array.isArray(dyn.track_border_points)) {
+          lastTrackBorders = { lines: dyn.track_border_lines, points: dyn.track_border_points };
+        } else if (dyn.overlay_full) {
+          lastTrackBorders = null;
+        }
+        if (showTrackBorders && lastTrackBorders) {
+          const borderColor = rgb(colors.track_border, "rgb(255,0,0)");
+          if (Array.isArray(lastTrackBorders.lines) && lastTrackBorders.lines.length > 0) {
+            for (const borderLine of lastTrackBorders.lines) {
+              drawLine(borderLine, borderColor, 1.6, cx, cy);
+            }
+          } else {
+            drawPoints(lastTrackBorders.points, borderColor, 1.8, cx, cy);
+          }
+        }
         if (showPolynomialRaceline) {
           drawLine(dyn.next_waypoints_polynomial, rgb(colors.next_waypoints_polynomial, "rgb(255,200,0)"), 4.5, cx, cy);
         }
@@ -4676,4 +4674,6 @@
   </script>
 </body>
 
+</html>
+</html>
 </html>

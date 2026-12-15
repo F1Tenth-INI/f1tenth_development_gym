@@ -542,6 +542,8 @@ class CarSystem:
             return
         window = self._control_time_window
         window.append(control_time_ms)
+        if not Settings.PRINT_CONTROL_TIME:
+            return
         if len(window) < 100:
             return
         print(

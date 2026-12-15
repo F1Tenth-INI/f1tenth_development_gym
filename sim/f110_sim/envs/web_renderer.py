@@ -1143,19 +1143,18 @@ class WebEnvRenderer:
         # renderer calls enable_sim_controls(); the standalone CSV replay viewer never does.
         self._sim_commands: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=64)
         self._sim_controls_enabled = False
+        self._opponent_plot_path: Optional[str] = None  # see set_opponent_plot_path
         self._sim_control_token: Optional[str] = None
         self._sim_status: Dict[str, Any] = {}
         self._static_overlay: Dict[str, Any] = {}
         self._static_overlay_keys = {
             "waypoints",
             "waypoints_alternative",
-            "track_border_points",
             "colors",
         }
         self._static_max_points = {
             "waypoints": 4000,
             "waypoints_alternative": 4000,
-            "track_border_points": 6000,
         }
         lidar_pts, max_rollouts, max_rollout_pts, overlay_hz, live_delay_s, buffer_window_s = (
             self._read_web_render_smoothness_settings()
@@ -1359,6 +1358,33 @@ class WebEnvRenderer:
                     self._write_body(body)
                     return
 
+                if path == "/opponent-plot":
+                    body = OPPONENT_PLOT_PAGE.encode("utf-8")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self._write_body(body)
+                    return
+
+                if path == "/opponent-plot.png":
+                    with renderer._lock:
+                        plot_path = renderer._opponent_plot_path
+                    try:
+                        with open(plot_path, "rb") as f:
+                            body = f.read()
+                    except (TypeError, OSError):
+                        self.send_response(HTTPStatus.NOT_FOUND)
+                        self.end_headers()
+                        return
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self._write_body(body)
+                    return
+
                 if path == "/sim-status":
                     with renderer._lock:
                         payload = dict(renderer._sim_status)
@@ -1482,6 +1508,11 @@ class WebEnvRenderer:
                 out.append(self._sim_commands.get_nowait())
             except queue.Empty:
                 return out
+
+    def set_opponent_plot_path(self, path: Optional[str]) -> None:
+        """Picture of the opponent live plot, served at /opponent-plot(.png)."""
+        with self._lock:
+            self._opponent_plot_path = path
 
     def set_sim_status(self, status: Dict[str, Any]) -> None:
         with self._lock:
@@ -1975,6 +2006,12 @@ class WebEnvRenderer:
                 self._max_optimal_trajectories,
                 self._max_optimal_points_per_trajectory,
             )
+        # Track borders follow the next waypoints, so they are per-frame data. The polylines
+        # carry the same points as track_border_points: send the points only as a fallback.
+        if overlay.get("track_border_lines"):
+            overlay.pop("track_border_points", None)
+        elif "track_border_points" in overlay:
+            overlay["track_border_points"] = self._downsample_points(overlay["track_border_points"], 6000)
         if "track_border_lines" in overlay:
             lines = overlay.get("track_border_lines")
             if isinstance(lines, list):
