@@ -100,7 +100,7 @@ on it in inference. Ellipse-matched asymmetric range for the new car ≈ `[0.4, 
 
 ## Settings added in this work (utilities/Settings.py)
 
-`SAC_CUDA_GRAPH=True`, `SAC_NUM_ACTORS=1`, `SAC_ACTIVATION="relu"`, `SAC_ACTION_DENORM=None` (→ [0.4, 5.0]),
+`SAC_CUDA_GRAPH=True`, `SAC_NUM_ACTORS=1`, `SAC_ACTIVATION="relu"`, `SAC_ACTION_DENORM=None` (→ controller car file: [steering lock, a_max, -a_min]),
 `SAC_INIT_LOG_STD=None`, `SAC_TARGET_ENTROPY=None`, `SAC_PROGRESS_WEIGHT=1.0`, `SAC_W_D_STEERING=1.5`,
 `SAC_LOWPASS_ALPHA=None` (off in training; inference takes it from info.yaml).
 `info.yaml` stores action_denorm, activation, progress_weight, target_utd, global_waypoint_vel_factor,

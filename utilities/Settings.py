@@ -266,6 +266,7 @@ class Settings():
     CAMERA_AUTO_FOLLOW = False  # Automatically follow the first car on the map
     RENDER_INFO = True  # Render additional information on the screen
     PRINTING_ON = False
+    PRINT_CONTROL_TIME = False  # print average/max control time (state -> control) every 100 steps
     FLOAT_ON_TOP = False  # Float the rendering window on top of all other windows, implemented for Mac only
 
     KEYBOARD_LISTENER_ON = False
@@ -355,6 +356,21 @@ class Settings():
     # Simulators run_training.py --auto-start-client launches (actor ids 0..N-1, web render ports
     # WEB_RENDER_PORT + id). The learner stops once all of them have finished.
     SAC_NUM_ACTORS = 1
+    # Hidden-layer activation of actor and critic ("relu" or "tanh"; Example-1 used "tanh").
+    SAC_ACTIVATION = "tanh"
+    # Policy output [-1, 1] -> [steering rad, acceleration m/s^2]. None = from CONTROLLER_CAR_PARAMETER_FILE: [steering lock, a_max, -a_min].
+    # Three values [steer, throttle, brake]: positive longitudinal actions scale with throttle, negative with brake.
+    SAC_ACTION_DENORM = None
+    # Initial log std of the SAC policy noise (None = SB3 default, about 0, i.e. std 1 pre-tanh).
+    SAC_INIT_LOG_STD = None
+    # SAC entropy target (None = SB3 "auto" = -action_dim = -2).
+    SAC_TARGET_ENTROPY = None
+    # Reward per meter of along-track progress (Example-1 effectively trained with 2.0, see RewardCalculator).
+    SAC_PROGRESS_WEIGHT = 1.0
+    SAC_W_D_STEERING = 0.1  # reward penalty per rad of applied steering change per control step
+    SAC_W_D_ACCELERATION = 0.1
+    SAC_W_HEADING_ERROR = 0.05  # reward penalty per rad of |heading error| to the raceline per control step
+    SAC_LOWPASS_ALPHA = 0.9  # control low-pass: 1 = off; None = off in training, model's value (info.yaml) in inference
     # Multi-step TD: critic target uses an n-step return instead of 1-step Bellman.
     # 1 = classic SAC. Typical values 3–5; larger n reduces bias, increases variance.
     SAC_N_STEP = 1
