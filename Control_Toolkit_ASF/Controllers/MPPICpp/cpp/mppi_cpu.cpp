@@ -158,11 +158,12 @@ void MPPICpu::reset() { std::fill(last_plan_.begin(), last_plan_.end(), 0.f); }
 std::string MPPICpu::device_name() const { return "CPU (" + std::to_string(pool_.size()) + " threads)"; }
 
 void MPPICpu::plan(const float* state, const float* waypoints, int n_waypoints, const float* sent_controls,
-                   const float* noise, float* out_plan, float* out_trajectory, float* out_costs,
-                   float* out_rollouts) {
+                   const float* noise, const float* opponents, int n_opponents, int opponent_columns,
+                   float* out_plan, float* out_trajectory, float* out_costs, float* out_rollouts) {
     const int B = config_.batch_size, H = config_.horizon;
     if (n_waypoints < 1 || n_waypoints > config_.max_waypoints)
         throw std::invalid_argument("MPPICpu::plan: number of waypoints out of range");
+    check_opponents(n_opponents, opponent_columns, config_.max_opponents, opponents);
 
     StepArgs a;
     a.config = config_;
@@ -173,6 +174,11 @@ void MPPICpu::plan(const float* state, const float* waypoints, int n_waypoints, 
     a.sent_controls = sent_controls;
     a.waypoints = waypoints;
     a.n_waypoints = n_waypoints;
+    a.opponents.data = opponents;
+    a.opponents.n = n_opponents;
+    a.opponents.horizon = H;
+    a.opponents.columns = opponent_columns;
+    a.opponents.params = opponent_params_;
     a.last_plan = last_plan_.data();
     a.noise = noise;
     a.key = step_key(config_.seed, step_counter_++);

@@ -37,10 +37,35 @@ static void check_size(const char* name, size_t got, size_t expected) {
                                     + std::to_string(got));
 }
 
+// Opponent predictions (n_opponents, horizon, columns) or None: data pointer, n_opponents, columns
+struct OpponentInput {
+    const float* data = nullptr;
+    int n = 0, columns = 0;
+};
+static OpponentInput opponent_input(const std::optional<Array>& opponents, int horizon) {
+    OpponentInput o;
+    if (!opponents || opponents->size() == 0) return o;
+    if (opponents->ndim() != 3 || int(opponents->shape(1)) != horizon)
+        throw std::invalid_argument("opponents must have shape (n_opponents, horizon=" + std::to_string(horizon)
+                                    + ", columns)");
+    o.data = opponents->data();
+    o.n = int(opponents->shape(0));
+    o.columns = int(opponents->shape(2));
+    return o;
+}
+
+static mppi::OpponentParams opponent_params(const Array& params) {
+    mppi::OpponentParams p;
+    check_size("opponent_params", params.size(), mppi::N_OPPONENT_PARAMS);
+    std::memcpy(&p, params.data(), sizeof(p));
+    return p;
+}
+
 NB_MODULE(MPPI_MODULE, m) {
     m.doc() = "MPPI Lite planner in C++";
     m.attr("N_CAR_PARAMS") = int(sizeof(mppi::CarParams) / sizeof(float));
     m.attr("N_COST_WEIGHTS") = mppi::N_COST_WEIGHTS;
+    m.attr("N_OPPONENT_PARAMS") = mppi::N_OPPONENT_PARAMS;
 
     nb::class_<Planner>(m, "Planner")
         .def(
@@ -49,8 +74,9 @@ NB_MODULE(MPPI_MODULE, m) {
                int delay_steps, int max_waypoints, int n_render, float dt, Array noise_std, int noise_knot_spacing,
                Array control_min,
                Array control_max, bool motor_pid, uint64_t seed, Array car_params, Array cost_weights,
-               Array wall_distance, Array wall_meta, Array corners, bool high_priority) {
+               Array wall_distance, Array wall_meta, Array corners, bool high_priority, int max_opponents) {
                 mppi::PlannerConfig c;
+                c.max_opponents = max_opponents;
                 c.batch_size = batch_size;
                 c.horizon = horizon;
                 c.intermediate_steps = intermediate_steps;
@@ -94,12 +120,14 @@ NB_MODULE(MPPI_MODULE, m) {
             "device"_a, "batch_size"_a, "horizon"_a, "intermediate_steps"_a, "delay_steps"_a, "max_waypoints"_a,
             "n_render"_a, "dt"_a, "noise_std"_a, "noise_knot_spacing"_a, "control_min"_a, "control_max"_a, "motor_pid"_a, "seed"_a,
             "car_params"_a, "cost_weights"_a, "wall_distance"_a, "wall_meta"_a, "corners"_a,
-            "high_priority"_a = true)
+            "high_priority"_a = true, "max_opponents"_a = 8)
         .def(
             "plan",
             [](Planner& self, Array state, Array waypoints, Array sent_controls, std::optional<Array> noise,
-               OutArray out_plan, OutArray out_trajectory, OutArray out_costs, OutArray out_rollouts) {
+               OutArray out_plan, OutArray out_trajectory, OutArray out_costs, OutArray out_rollouts,
+               std::optional<Array> opponents) {
                 const auto& c = self.config();
+                const OpponentInput opp = opponent_input(opponents, c.horizon);
                 check_size("state", state.size(), mppi::NX);
                 if (waypoints.ndim() != 2 || waypoints.shape(1) != mppi::NWP)
                     throw std::invalid_argument("waypoints must have shape (n, 10)");
@@ -111,12 +139,15 @@ NB_MODULE(MPPI_MODULE, m) {
                 check_size("out_rollouts", out_rollouts.size(), size_t(c.n_render) * c.horizon * mppi::NX);
                 nb::gil_scoped_release release;
                 self.plan(state.data(), waypoints.data(), int(waypoints.shape(0)), sent_controls.data(),
-                          noise ? noise->data() : nullptr, out_plan.data(), out_trajectory.data(), out_costs.data(),
-                          out_rollouts.data());
+                          noise ? noise->data() : nullptr, opp.data, opp.n, opp.columns, out_plan.data(),
+                          out_trajectory.data(), out_costs.data(), out_rollouts.data());
             },
             "state"_a, "waypoints"_a, "sent_controls"_a, "noise"_a.none(), "out_plan"_a, "out_trajectory"_a,
-            "out_costs"_a, "out_rollouts"_a)
+            "out_costs"_a, "out_rollouts"_a, "opponents"_a.none() = nb::none())
         .def("reset", &Planner::reset)
+        .def(
+            "set_opponent_params", [](Planner& self, Array params) { self.set_opponent_params(opponent_params(params)); },
+            "opponent_params"_a)
         .def(
             "set_cost_weights",
             [](Planner& self, Array cost_weights) {
@@ -176,8 +207,9 @@ NB_MODULE(MPPI_MODULE, m) {
         .def(
             "optimize",
             [](mppi::RPGDCpu& self, Array state, Array waypoints, OutArray q, OutArray adam_m, OutArray adam_v,
-               int adam_step, OutArray out_costs, OutArray out_trajectories) {
+               int adam_step, OutArray out_costs, OutArray out_trajectories, std::optional<Array> opponents) {
                 const auto& c = self.config();
+                const OpponentInput opp = opponent_input(opponents, c.horizon);
                 const size_t plans = size_t(c.batch_size) * c.horizon * mppi::NU;
                 check_size("state", state.size(), mppi::NX);
                 if (waypoints.ndim() != 2 || waypoints.shape(1) != mppi::NWP)
@@ -188,24 +220,27 @@ NB_MODULE(MPPI_MODULE, m) {
                 check_size("out_costs", out_costs.size(), size_t(c.batch_size));
                 check_size("out_trajectories", out_trajectories.size(), size_t(c.batch_size) * c.horizon * mppi::NX);
                 nb::gil_scoped_release release;
-                self.optimize(state.data(), waypoints.data(), int(waypoints.shape(0)), q.data(), adam_m.data(),
-                              adam_v.data(), adam_step, out_costs.data(), out_trajectories.data());
+                self.optimize(state.data(), waypoints.data(), int(waypoints.shape(0)), opp.data, opp.n, opp.columns,
+                              q.data(), adam_m.data(), adam_v.data(), adam_step, out_costs.data(),
+                              out_trajectories.data());
             },
             "state"_a, "waypoints"_a, "q"_a, "adam_m"_a, "adam_v"_a, "adam_step"_a, "out_costs"_a,
-            "out_trajectories"_a)
+            "out_trajectories"_a, "opponents"_a.none() = nb::none())
         .def(
             "cost_and_grad",
-            [](mppi::RPGDCpu& self, Array state, Array waypoints, Array q, OutArray grad) {
+            [](mppi::RPGDCpu& self, Array state, Array waypoints, Array q, OutArray grad,
+               std::optional<Array> opponents) {
                 const auto& c = self.config();
+                const OpponentInput opp = opponent_input(opponents, c.horizon);
                 check_size("state", state.size(), mppi::NX);
                 if (waypoints.ndim() != 2 || waypoints.shape(1) != mppi::NWP)
                     throw std::invalid_argument("waypoints must have shape (n, 10)");
                 check_size("q", q.size(), size_t(c.horizon) * mppi::NU);
                 check_size("grad", grad.size(), size_t(c.horizon) * mppi::NU);
-                return self.cost_and_grad(state.data(), waypoints.data(), int(waypoints.shape(0)), q.data(),
-                                          grad.data());
+                return self.cost_and_grad(state.data(), waypoints.data(), int(waypoints.shape(0)), opp.data, opp.n,
+                                          opp.columns, q.data(), grad.data());
             },
-            "state"_a, "waypoints"_a, "q"_a, "grad"_a)
+            "state"_a, "waypoints"_a, "q"_a, "grad"_a, "opponents"_a.none() = nb::none())
         .def(
             "set_cost_weights",
             [](mppi::RPGDCpu& self, Array cost_weights) {
@@ -215,6 +250,10 @@ NB_MODULE(MPPI_MODULE, m) {
                 self.set_weights(w);
             },
             "cost_weights"_a)
+        .def(
+            "set_opponent_params",
+            [](mppi::RPGDCpu& self, Array params) { self.set_opponent_params(opponent_params(params)); },
+            "opponent_params"_a)
         .def_prop_ro("device_name", &mppi::RPGDCpu::device_name);
 #endif
 }

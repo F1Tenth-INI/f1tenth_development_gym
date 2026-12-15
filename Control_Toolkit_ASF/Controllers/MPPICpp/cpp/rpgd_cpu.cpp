@@ -35,9 +35,11 @@ RPGDCpu::RPGDCpu(int n_threads, const RpgdConfig& config, const CarParams& car_p
 
 std::string RPGDCpu::device_name() const { return "CPU (" + std::to_string(pool_.size()) + " threads)"; }
 
-SequenceArgs RPGDCpu::args(const float* state, const float* waypoints, int n_waypoints) const {
+SequenceArgs RPGDCpu::args(const float* state, const float* waypoints, int n_waypoints, const float* opponents,
+                           int n_opponents, int opponent_columns) const {
     if (n_waypoints < 1 || n_waypoints > config_.max_waypoints)
         throw std::invalid_argument("RPGDCpu: number of waypoints out of range");
+    check_opponents(n_opponents, opponent_columns, n_opponents, opponents);  // no upper bound on the CPU
     SequenceArgs a;
     a.car = car_params_;
     a.weights = weights_;
@@ -45,6 +47,11 @@ SequenceArgs RPGDCpu::args(const float* state, const float* waypoints, int n_way
     a.state = state;
     a.waypoints = waypoints;
     a.n_waypoints = n_waypoints;
+    a.opponents.data = opponents;
+    a.opponents.n = n_opponents;
+    a.opponents.horizon = config_.horizon;
+    a.opponents.columns = opponent_columns;
+    a.opponents.params = opponent_params_;
     a.horizon = config_.horizon;
     a.intermediate_steps = config_.intermediate_steps;
     a.dt = config_.dt;
@@ -52,9 +59,10 @@ SequenceArgs RPGDCpu::args(const float* state, const float* waypoints, int n_way
     return a;
 }
 
-void RPGDCpu::optimize(const float* state, const float* waypoints, int n_waypoints, float* q, float* adam_m,
-                       float* adam_v, int adam_step, float* out_costs, float* out_trajectories) {
-    const SequenceArgs a = args(state, waypoints, n_waypoints);
+void RPGDCpu::optimize(const float* state, const float* waypoints, int n_waypoints, const float* opponents,
+                       int n_opponents, int opponent_columns, float* q, float* adam_m, float* adam_v,
+                       int adam_step, float* out_costs, float* out_trajectories) {
+    const SequenceArgs a = args(state, waypoints, n_waypoints, opponents, n_opponents, opponent_columns);
     const size_t plan_size = size_t(config_.horizon) * NU;
     pool_.parallel_for(config_.batch_size, [&](int b) {
         const size_t o = size_t(b) * plan_size;
@@ -64,9 +72,10 @@ void RPGDCpu::optimize(const float* state, const float* waypoints, int n_waypoin
     });
 }
 
-float RPGDCpu::cost_and_grad(const float* state, const float* waypoints, int n_waypoints, const float* q,
-                             float* grad) {
-    return mppi::cost_and_grad(args(state, waypoints, n_waypoints), q, grad, workspaces_[0]);
+float RPGDCpu::cost_and_grad(const float* state, const float* waypoints, int n_waypoints, const float* opponents,
+                             int n_opponents, int opponent_columns, const float* q, float* grad) {
+    return mppi::cost_and_grad(args(state, waypoints, n_waypoints, opponents, n_opponents, opponent_columns), q, grad,
+                               workspaces_[0]);
 }
 
 }  // namespace mppi

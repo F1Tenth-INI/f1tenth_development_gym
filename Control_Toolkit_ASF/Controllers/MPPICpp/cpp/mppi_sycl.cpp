@@ -45,7 +45,8 @@ MPPISycl::MPPISycl(const std::string& device, const PlannerConfig& config, const
         wall_map_.corners[k][1] = corners[k][1];
     }
 
-    n_inputs_ = NX + size_t(config_.delay_steps) * NU + size_t(config_.max_waypoints) * NWP;
+    off_opponents_ = NX + size_t(config_.delay_steps) * NU + size_t(config_.max_waypoints) * NWP;
+    n_inputs_ = off_opponents_ + size_t(std::max(config_.max_opponents, 0)) * H * MAX_OPPONENT_COLUMNS;
     off_plan_ = 0;
     off_traj_ = off_plan_ + size_t(H) * NU;
     off_costs_ = off_traj_ + size_t(H) * NX;
@@ -76,17 +77,23 @@ std::string MPPISycl::device_name() const {
 }
 
 void MPPISycl::plan(const float* state, const float* waypoints, int n_waypoints, const float* sent_controls,
-                    const float* noise, float* out_plan, float* out_trajectory, float* out_costs,
-                    float* out_rollouts) {
+                    const float* noise, const float* opponents, int n_opponents, int opponent_columns,
+                    float* out_plan, float* out_trajectory, float* out_costs, float* out_rollouts) {
     const int B = config_.batch_size, H = config_.horizon, D = config_.delay_steps;
     if (n_waypoints < 1 || n_waypoints > config_.max_waypoints)
         throw std::invalid_argument("MPPISycl::plan: number of waypoints out of range");
+    check_opponents(n_opponents, opponent_columns, config_.max_opponents, opponents);
 
     // Inputs to the device in one copy
     std::memcpy(inputs_host_, state, NX * sizeof(float));
     if (D > 0) std::memcpy(inputs_host_ + NX, sent_controls, size_t(D) * NU * sizeof(float));
     std::memcpy(inputs_host_ + NX + D * NU, waypoints, size_t(n_waypoints) * NWP * sizeof(float));
-    queue_.memcpy(inputs_, inputs_host_, (NX + size_t(D) * NU + size_t(n_waypoints) * NWP) * sizeof(float));
+    const size_t n_opponent_values = size_t(n_opponents) * H * opponent_columns;
+    if (n_opponent_values > 0)
+        std::memcpy(inputs_host_ + off_opponents_, opponents, n_opponent_values * sizeof(float));
+    const size_t n_copy = n_opponent_values > 0 ? off_opponents_ + n_opponent_values
+                                                : NX + size_t(D) * NU + size_t(n_waypoints) * NWP;
+    queue_.memcpy(inputs_, inputs_host_, n_copy * sizeof(float));
     if (noise) {
         if (!noise_) noise_ = sycl::malloc_device<float>(size_t(B) * H * NU, queue_);
         queue_.memcpy(noise_, noise, size_t(B) * H * NU * sizeof(float));
@@ -101,6 +108,11 @@ void MPPISycl::plan(const float* state, const float* waypoints, int n_waypoints,
     a.sent_controls = inputs_ + NX;
     a.waypoints = inputs_ + NX + D * NU;
     a.n_waypoints = n_waypoints;
+    a.opponents.data = inputs_ + off_opponents_;
+    a.opponents.n = n_opponents;
+    a.opponents.horizon = H;
+    a.opponents.columns = opponent_columns;
+    a.opponents.params = opponent_params_;
     a.last_plan = last_plan_;
     a.noise = noise ? noise_ : nullptr;
     a.key = step_key(config_.seed, step_counter_++);

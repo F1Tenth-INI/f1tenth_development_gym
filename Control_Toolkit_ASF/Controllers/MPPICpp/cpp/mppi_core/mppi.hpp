@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "cost.hpp"
+#include "opponent_cost.hpp"
 #include "rng.hpp"
 
 namespace mppi {
@@ -15,6 +16,7 @@ struct PlannerConfig {
     int intermediate_steps = 2;
     int delay_steps = 0;
     int max_waypoints = 64;
+    int max_opponents = 8;     // opponent predictions per step (SYCL: fixed input buffer)
     int n_render = 20;          // rollouts copied back for rendering
     float dt = 0.04f;
     float noise_std[NU] = {0.1f, 0.6f};
@@ -37,6 +39,7 @@ struct StepArgs {
     const float* sent_controls;  // (delay_steps, NU), already in the delay buffer
     const float* waypoints;      // (n_waypoints, NWP)
     int n_waypoints;
+    Opponents opponents;         // predicted opponents (n = 0: none)
     const float* last_plan;      // (horizon, NU), warm start
     const float* noise;          // optional (batch, horizon, NU), replaces the RNG (tests)
     uint64_t key;                // RNG key of this step
@@ -99,6 +102,7 @@ inline float rollout_sample(int b, const StepArgs& a, float* q, float* rollout) 
 
         car_step(s, u, a.car, c.dt, c.intermediate_steps, c.motor_pid);
         total += stage_cost(s, u, a.waypoints, a.n_waypoints, a.weights, a.wall_map);
+        total += opponent_cost(s, a.opponents, t);
         if (t > 0) total += smoothness_cost(u, u_prev, a.weights);
         if (t == H - 1) total += terminal_cost(s, a.waypoints, a.n_waypoints, a.weights);
         u_prev[0] = u[0];

@@ -14,6 +14,10 @@ Settings (utilities/Settings.py, also on the command line, e.g. --MPPI_CPP_BACKE
   MPPI_CPP_AUTO_BUILD: compile the module on start if it is missing or older than the C++ sources (default True)
   MPPI_CPP_HIGH_PRIORITY: cpu backend, raise the planner threads' priority (macOS QoS user-interactive; Linux nice
                     -10 with root / CAP_SYS_NICE). Fewer timing spikes when other processes load the CPU
+
+Opponents: the predictions in the observation (opponent_predictions, from the pure pursuit predictor or the opponent
+lookup table, see Settings.OPPONENT_PREDICTION_SOURCE) add the opponent cost of rpgd-lite-jax to every sample
+(cpp/mppi_core/opponent_cost.hpp, parameters in MPPILite/opponent_cost_params.py).
 """
 import os
 
@@ -23,6 +27,9 @@ from PIL import Image
 from scipy import ndimage
 
 from Control_Toolkit_ASF.Controllers import template_planner
+from Control_Toolkit_ASF.Controllers.MPPILite.opponent_cost_params import (
+    opponent_params_array, prepare_opponent_predictions_np,
+)
 from utilities.car_files.vehicle_parameters import VehicleParameters
 from utilities.map_scale import scale_map_metadata
 from utilities.render_utilities import RenderUtils
@@ -123,6 +130,8 @@ class MPPICppPlanner(template_planner):
         self.noise_std = (0.1, 0.6)  # [steering, acceleration] sampling noise
         self.noise_knot_spacing = int(noise_knot_spacing) if noise_knot_spacing is not None else 4
         self.n_render = 20           # rollouts copied back for rendering
+        # Opponent predictions per step (the sycl backend reserves input memory for this many)
+        self.max_opponents = max(8, int(Settings.NUMBER_OF_OPPONENTS))
 
         self.delay_steps = int(round(Settings.CONTROL_DELAY / self.dt))
         self.cost_weights = dict(DEFAULT_COST_WEIGHTS)
@@ -152,7 +161,9 @@ class MPPICppPlanner(template_planner):
             motor_pid=bool(Settings.MOTOR_PID_IN_CAR_MODEL), seed=0,
             car_params=car_params, cost_weights=self._weights_array(),
             wall_distance=wall_distance, wall_meta=wall_meta, corners=corners,
-            high_priority=bool(getattr(Settings, 'MPPI_CPP_HIGH_PRIORITY', True)))
+            high_priority=bool(getattr(Settings, 'MPPI_CPP_HIGH_PRIORITY', True)),
+            max_opponents=self.max_opponents)
+        self.mppi.set_opponent_params(opponent_params_array())
         print(f'Loading C++ MPPI Lite Planner ({self.backend} backend) on {self.mppi.device_name}')
 
         self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)
@@ -173,18 +184,28 @@ class MPPICppPlanner(template_planner):
         self.mppi.reset()
         self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)
 
-    def plan(self, state, waypoints, noise=None):
-        """One MPPI step. noise: optional (batch, horizon, 2) instead of the internal RNG (tests)."""
+    def set_opponent_params(self, **params):
+        """Replace opponent cost parameters (names: opponent_cost_params.OPPONENT_PARAM_NAMES)."""
+        self.mppi.set_opponent_params(opponent_params_array(**params))
+
+    def plan(self, state, waypoints, noise=None, opponents=None):
+        """One MPPI step. noise: optional (batch, horizon, 2) instead of the internal RNG (tests).
+        opponents: optional (n_opponents, horizon, 3 or 6) predictions, entry t at the time after control t
+        (prepare_opponent_predictions_np)."""
+        if opponents is not None and len(opponents) == 0:
+            opponents = None
         self.mppi.plan(np.ascontiguousarray(state, dtype=np.float32),
                        np.ascontiguousarray(waypoints, dtype=np.float32),
                        np.ascontiguousarray(self.sent_controls, dtype=np.float32),
                        None if noise is None else np.ascontiguousarray(noise, dtype=np.float32),
-                       self._plan, self._trajectory, self._costs, self._rollouts)
+                       self._plan, self._trajectory, self._costs, self._rollouts,
+                       opponents=None if opponents is None else np.ascontiguousarray(opponents, dtype=np.float32))
         return self._plan.copy()
 
     def process_observation(self, controller_observation):
         state = self.get_car_state(controller_observation)
-        Q_sequence = self.plan(state, controller_observation["next_waypoints"])
+        opponents = prepare_opponent_predictions_np(controller_observation.get("opponent_predictions"), self.horizon)
+        Q_sequence = self.plan(state, controller_observation["next_waypoints"], opponents=opponents)
 
         self.rollout_trajectories = self._rollouts.copy()
         self.trajectory_costs = self._costs.copy()

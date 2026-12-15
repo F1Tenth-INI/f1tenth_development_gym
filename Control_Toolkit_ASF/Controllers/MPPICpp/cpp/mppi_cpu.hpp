@@ -64,13 +64,17 @@ public:
             const float corners[4][2], bool high_priority = true);
 
     // One MPPI step. sent_controls: (delay_steps, 2), noise: optional (batch_size, horizon, 2) instead of the
-    // internal RNG (for tests). Outputs: plan (horizon, 2), plan trajectory (horizon, 10), total cost per
-    // sample (batch_size), the first n_render rollouts (n_render, horizon, 10).
+    // internal RNG (for tests). opponents: (n_opponents, horizon, opponent_columns) predictions, entry t at the
+    // time after control t (see opponent_cost.hpp), may be null if n_opponents is 0. Outputs: plan (horizon, 2),
+    // plan trajectory (horizon, 10), total cost per sample (batch_size), the first n_render rollouts
+    // (n_render, horizon, 10).
     void plan(const float* state, const float* waypoints, int n_waypoints, const float* sent_controls,
-              const float* noise, float* out_plan, float* out_trajectory, float* out_costs, float* out_rollouts);
+              const float* noise, const float* opponents, int n_opponents, int opponent_columns, float* out_plan,
+              float* out_trajectory, float* out_costs, float* out_rollouts);
 
     void reset();  // forget the warm start
     void set_weights(const CostWeights& weights) { weights_ = weights; }
+    void set_opponent_params(const OpponentParams& params) { opponent_params_ = params; }
     std::string device_name() const;
     const PlannerConfig& config() const { return config_; }
 
@@ -78,6 +82,7 @@ private:
     PlannerConfig config_;
     CarParams car_params_;
     CostWeights weights_;
+    OpponentParams opponent_params_{};  // zeros: no opponent cost until set
     std::vector<float> wall_distance_;
     WallMap wall_map_{};
     std::vector<float> last_plan_, q_batch_, costs_, weights_buf_;

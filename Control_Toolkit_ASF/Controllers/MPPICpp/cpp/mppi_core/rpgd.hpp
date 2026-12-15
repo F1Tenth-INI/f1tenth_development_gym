@@ -8,6 +8,7 @@
 
 #include "ad.hpp"
 #include "cost.hpp"
+#include "opponent_cost.hpp"
 
 namespace mppi {
 
@@ -38,6 +39,7 @@ struct SequenceArgs {
     const float* state;      // (NX)
     const float* waypoints;  // (n_waypoints, NWP)
     int n_waypoints;
+    Opponents opponents;     // predicted opponents (n = 0: none)
     int horizon, intermediate_steps;
     float dt;
     bool motor_pid;
@@ -54,6 +56,7 @@ inline T sequence_cost(const SequenceArgs& a, const T* q, float* trajectory) {
         const T* u = q + t * NU;
         car_step(s, u, a.car, a.dt, a.intermediate_steps, a.motor_pid);
         total += stage_cost(s, u, a.waypoints, a.n_waypoints, a.weights, a.wall_map);
+        total += opponent_cost(s, a.opponents, t);
         if (t > 0) total += smoothness_cost(u, u - NU, a.weights);
         if (t == a.horizon - 1) total += terminal_cost(s, a.waypoints, a.n_waypoints, a.weights);
         if (trajectory)

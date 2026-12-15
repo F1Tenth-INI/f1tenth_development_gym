@@ -11,6 +11,9 @@ Uses the cpu module, compiled on start if missing or outdated (autobuild.py, or 
 import numpy as np
 
 from Control_Toolkit_ASF.Controllers import template_planner
+from Control_Toolkit_ASF.Controllers.MPPILite.opponent_cost_params import (
+    opponent_params_array, prepare_opponent_predictions_np,
+)
 from Control_Toolkit_ASF.Controllers.MPPICpp.mppi_cpp_planner import load_wall_map
 from utilities.car_files.vehicle_parameters import VehicleParameters
 from utilities.render_utilities import RenderUtils
@@ -128,6 +131,7 @@ class RPGDCppPlanner(template_planner):
             motor_pid=bool(Settings.MOTOR_PID_IN_CAR_MODEL), car_params=car_params,
             cost_weights=self._weights_array(), wall_distance=wall_distance, wall_meta=wall_meta, corners=corners,
             high_priority=bool(getattr(Settings, 'MPPI_CPP_HIGH_PRIORITY', True)))
+        self.rpgd.set_opponent_params(opponent_params_array())
         if not self.quiet:
             print(f'Loading C++ RPGD Lite Planner on {self.rpgd.device_name}')
 
@@ -150,21 +154,30 @@ class RPGDCppPlanner(template_planner):
         self.last_executed_angular = self.last_executed_translational = 0.0
         self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)
 
-    def optimize(self, state, waypoints, Q_batch):
+    def set_opponent_params(self, **params):
+        """Replace opponent cost parameters (names: opponent_cost_params.OPPONENT_PARAM_NAMES)."""
+        self.rpgd.set_opponent_params(opponent_params_array(**params))
+
+    def optimize(self, state, waypoints, Q_batch, opponents=None):
         """Gradient steps on Q_batch (batch, horizon, 2) with the current Adam state (rpgd_process_observation_jax).
+        opponents: optional (n_opponents, horizon, 3 or 6) predictions (prepare_opponent_predictions_np).
         Returns the final plans and their costs; updates the Adam state."""
+        if opponents is not None and len(opponents) == 0:
+            opponents = None
         Q = np.ascontiguousarray(Q_batch, dtype=np.float32).copy()
         self.adam_m = np.ascontiguousarray(self.adam_m, dtype=np.float32)
         self.adam_v = np.ascontiguousarray(self.adam_v, dtype=np.float32)
         self.rpgd.optimize(np.ascontiguousarray(state, dtype=np.float32),
                            np.ascontiguousarray(waypoints, dtype=np.float32),
-                           Q, self.adam_m, self.adam_v, int(self.adam_step), self._costs, self._trajectories)
+                           Q, self.adam_m, self.adam_v, int(self.adam_step), self._costs, self._trajectories,
+                           opponents=None if opponents is None else np.ascontiguousarray(opponents, dtype=np.float32))
         self.adam_step += self.gradient_steps
         return Q, self._costs.copy()
 
     def process_observation(self, controller_observation):
         s = np.asarray(self.get_car_state(controller_observation), dtype=np.float32)
         waypoints = np.asarray(controller_observation["next_waypoints"], dtype=np.float32)
+        opponents = prepare_opponent_predictions_np(controller_observation.get("opponent_predictions"), self.horizon)
 
         # Step 1: population of full control sequences
         if self.elite_plans is None or self.iteration_count % self.resampling_freq == 0:
@@ -177,7 +190,7 @@ class RPGDCppPlanner(template_planner):
             Q_batch[:, :self.delay_steps] = self.sent_controls
 
         # Step 2: gradient optimization (C++)
-        Q_batch, total_cost_batch = self.optimize(s, waypoints, Q_batch)
+        Q_batch, total_cost_batch = self.optimize(s, waypoints, Q_batch, opponents=opponents)
 
         # Step 3: best plan, elites for the next step
         best = int(np.argmin(total_cost_batch))

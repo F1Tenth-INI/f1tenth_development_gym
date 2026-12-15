@@ -28,6 +28,13 @@ inline T relu(T x) { return x > T(0) ? x : T(0); }
 template <typename T>
 inline T sq(T x) { return x * x; }
 
+// jax.nn.sigmoid
+template <typename T>
+inline T sigmoid(T x) {
+    using std::exp;
+    return T(1) / (T(1) + exp(-x));
+}
+
 template <typename T>
 inline T wrap_angle(T a) {
     using std::atan2; using std::sin; using std::cos;

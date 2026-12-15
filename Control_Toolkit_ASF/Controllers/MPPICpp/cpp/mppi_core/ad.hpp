@@ -107,6 +107,10 @@ inline bool operator!=(const Var& a, const Var& b) { return a.v != b.v; }
 
 inline Var sin(const Var& x) { return ad::unary(x, std::sin(x.v), std::cos(x.v)); }
 inline Var cos(const Var& x) { return ad::unary(x, std::cos(x.v), -std::sin(x.v)); }
+inline Var exp(const Var& x) {
+    const float y = std::exp(x.v);
+    return ad::unary(x, y, y);
+}
 inline Var atan(const Var& x) { return ad::unary(x, std::atan(x.v), 1.f / (1.f + x.v * x.v)); }
 inline Var tanh(const Var& x) {
     const float y = std::tanh(x.v);
