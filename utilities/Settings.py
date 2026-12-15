@@ -17,7 +17,7 @@ class Settings():
     BLANK_MAP = False  # If True, skip setting map for all sensors (no borders, no scans, no crashes possible)
 
     # Controller Settings
-    CONTROLLER = 'rpgd-lite-jax' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'mppi-cpp', 'rpgd-cpp', 'example'
+    CONTROLLER = 'mppi-cpp' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'mppi-cpp', 'rpgd-cpp', 'example'
     # mppi-cpp (C++ MPPI Lite, build with Control_Toolkit_ASF/Controllers/MPPICpp/build.sh)
     MPPI_CPP_BACKEND = None  # 'cpu' (C++ threads), 'sycl' (Intel GPU) or None: sycl if built and loadable, else cpu
     MPPI_CPP_THREADS = None  # cpu backend and rpgd-cpp: number of threads, None = hardware threads minus 2 (minus 1 below 8)
@@ -282,6 +282,8 @@ class Settings():
     WEB_RENDER_HOST = '0.0.0.0'          # web renderer bind host (0.0.0.0 exposes to LAN/VPN)
     WEB_RENDER_PORT = 8765               # base TCP port for actor 0; actor N uses WEB_RENDER_PORT + N
     WEB_RENDER_AUTO_OPEN = True          # open a browser tab per sim on startup (one tab per renderer)
+    WEB_RENDER_SIM_CONTROLS = True       # allow the browser to restart / pause / step / change speed of the sim
+    WEB_RENDER_CONTROL_TOKEN = None      # if set, controls require ?token=<value> in the page URL (renderer is LAN-visible)
     WEB_RENDER_DRAW_POLYNOMIAL = False    # show fitted local raceline polynomial in the web renderer
     # Live display delay in *simulation* seconds. Same-PC pygame parity ≈ 1 control step (~0.04–0.08).
     # Raise (e.g. 1.5–2.5) only for remote/VPN viewing where you prefer smoothness over lag.
@@ -297,6 +299,7 @@ class Settings():
     CAMERA_AUTO_FOLLOW = False  # Automatically follow the first car on the map
     RENDER_INFO = True  # Render additional information on the screen
     PRINTING_ON = False
+    PRINT_CONTROL_TIME = False  # print average/max control time (state -> control) every 100 steps
     FLOAT_ON_TOP = False  # Float the rendering window on top of all other windows, implemented for Mac only
 
     KEYBOARD_LISTENER_ON = False
@@ -380,6 +383,12 @@ class Settings():
     # torch intra-op threads for the learner (None = torch default = all logical CPUs).
     # On the Core Ultra 7 255H (6P+8E+2LPE) the default of 16 runs ~10x slower than 8-12.
     SAC_LEARNER_TORCH_THREADS = 8
+    # Learner on CUDA: replay buffer mirrored on the GPU and each SAC gradient step replayed as one
+    # captured CUDA graph (~3x faster per step). False = eager PyTorch updates.
+    SAC_CUDA_GRAPH = True
+    # Simulators run_training.py --auto-start-client launches (actor ids 0..N-1, web render ports
+    # WEB_RENDER_PORT + id). The learner stops once all of them have finished.
+    SAC_NUM_ACTORS = 1
     # Multi-step TD: critic target uses an n-step return instead of 1-step Bellman.
     # 1 = classic SAC. Typical values 3–5; larger n reduces bias, increases variance.
     SAC_N_STEP = 1

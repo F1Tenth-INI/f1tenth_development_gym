@@ -16,6 +16,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -124,51 +125,144 @@ def backup_existing_model_if_present(save_model_name: str) -> Optional[Path]:
 
 
 class CombinedTrainingStatus:
-    """One terminal line: tqdm sim progress + learner train stats."""
+    """One terminal line: tqdm sim progress (per actor) + learner train stats."""
 
-    def __init__(self) -> None:
-        self._sim = ""
+    def __init__(self, num_actors: int = 1) -> None:
+        self._multi = int(num_actors) > 1
+        self._sims: dict[int, str] = {}
         self._train = ""
+        # Characters of the single status line (piped), or rows of the status block (terminal).
         self._last_len = 0
+        self._tty = sys.stdout.isatty()
+        self._out = sys.stdout
+        self._lock = threading.RLock()
+        if self._tty:
+            # The learner prints from several threads; route those lines above the status block.
+            sys.stdout = _StatusLineRouter(self)
 
     def set_train(self, msg: str) -> None:
-        self._train = str(msg).strip()
-        self._redraw()
+        with self._lock:
+            self._train = str(msg).strip()
+            self._redraw()
 
-    def handle_client_text(self, text: str) -> None:
+    def handle_client_text(self, text: str, actor_id: int = 0) -> None:
         """Handle one stdout segment (tqdm uses \\r without newlines when piped)."""
         stripped = text.strip()
         if not stripped or stripped.startswith("[server]"):
             return
-        parsed = _parse_tqdm_progress(stripped)
-        if parsed is not None:
-            self._sim = parsed
+        with self._lock:
+            self._handle_locked(stripped, actor_id)
+
+    def _handle_locked(self, stripped: str, actor_id: int) -> None:
+        m = _TQDM_PROGRESS_RE.search(stripped)
+        if m is not None:
+            if self._multi:  # compact per actor: "a1 42% 455it/s"
+                rate = m.group("timing").split(",")[-1].strip()
+                self._sims[actor_id] = f"a{actor_id} {m.group('pct') or m.group('cur')} {rate}"
+            else:
+                self._sims[actor_id] = _parse_tqdm_progress(stripped) or ""
             self._redraw()
             return
-        self._println(stripped)
+        # self._println(f"[actor {actor_id}] {stripped}" if self._multi else stripped)
+
+    def _status_lines(self) -> list[str]:
+        sim = " | ".join(self._sims[k] for k in sorted(self._sims) if self._sims[k])
+        return [line for line in (sim, self._train) if line]
 
     def _redraw(self) -> None:
-        parts = [p for p in (self._sim, self._train) if p]
-        if not parts:
+        lines = self._status_lines()
+        if not lines:
             return
-        line = " | ".join(parts)
-        pad = max(0, self._last_len - len(line))
-        sys.stdout.write("\r" + line + " " * pad)
-        sys.stdout.flush()
-        self._last_len = len(line)
+        if not self._tty:  # piped/logged: one line, overwritten with \r as before
+            line = " | ".join(lines)
+            pad = max(0, self._last_len - len(line))
+            self._out.write("\r" + line + " " * pad)
+            self._out.flush()
+            self._last_len = len(line)
+            return
+        # Terminal: simulators on the first line, learner on the second. Cut to the terminal width
+        # so no line wraps (the cursor-up count would be off by the wrapped rows).
+        width = max(20, shutil.get_terminal_size((120, 24)).columns - 1)
+        out = self._to_block_start() + "\x1b[J" + "\n".join(line[:width] for line in lines)
+        self._out.write(out)
+        self._out.flush()
+        self._last_len = len(lines)
+
+    def _to_block_start(self) -> str:
+        """Escape codes moving the cursor from the end of the drawn status block to its start."""
+        if self._last_len == 0:
+            return ""
+        up = self._last_len - 1 if self._tty else 0
+        return "\r" + "\x1b[1A" * up
 
     def _println(self, msg: str) -> None:
+        with self._lock:
+            self._println_locked(msg)
+
+    def _println_locked(self, msg: str) -> None:
         if self._last_len > 0:
-            sys.stdout.write("\r" + " " * self._last_len + "\r")
-            sys.stdout.flush()
+            if self._tty:
+                self._out.write(self._to_block_start() + "\x1b[J")
+            else:
+                self._out.write("\r" + " " * self._last_len + "\r")
+            self._out.flush()
             self._last_len = 0
-        print(msg, flush=True)
+        self._out.write(msg + "\n")
+        self._out.flush()
+        self._redraw()  # keep the status block below the log lines
 
     def finish(self) -> None:
-        if self._last_len > 0:
-            sys.stdout.write("\n")
-            sys.stdout.flush()
-            self._last_len = 0
+        with self._lock:
+            if self._last_len > 0:
+                self._out.write("\n")
+                self._out.flush()
+                self._last_len = 0
+            if isinstance(sys.stdout, _StatusLineRouter):
+                sys.stdout = self._out
+
+
+class _StatusLineRouter:
+    """sys.stdout stand-in: complete lines go through the status display's _println."""
+
+    def __init__(self, status: CombinedTrainingStatus) -> None:
+        self._status = status
+        self._pending = ""
+
+    def write(self, text: str) -> int:
+        with self._status._lock:
+            self._pending += text
+            while "\n" in self._pending:
+                line, self._pending = self._pending.split("\n", 1)
+                line = line.replace("\r", "").rstrip()
+                if line:
+                    self._status._println(line)
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+    def isatty(self) -> bool:
+        return True
+
+    def fileno(self) -> int:
+        return self._status._out.fileno()
+
+    def __getattr__(self, name):
+        return getattr(self._status._out, name)
+
+
+class ActorOutput:
+    """Routes one simulator's output to the shared status line, tagged with its actor id."""
+
+    def __init__(self, actor_id: int, status: CombinedTrainingStatus) -> None:
+        self.actor_id = actor_id
+        self._status = status
+
+    def handle_client_text(self, text: str) -> None:
+        self._status.handle_client_text(text, self.actor_id)
+
+    def finish(self) -> None:
+        pass  # the shared line is finished once, by the run, not per actor
 
 
 def _parse_tqdm_progress(line: str) -> Optional[str]:
@@ -322,6 +416,23 @@ def _client_settings_args(settings_args: list[str], run_args: argparse.Namespace
     return args
 
 
+def _with_actor_id(args: list[str], actor_id: int) -> list[str]:
+    """Client args with ``--ACTOR_ID actor_id`` (replacing one given on the command line)."""
+    out: list[str] = []
+    skip_value = False
+    for a in args:
+        if skip_value:
+            skip_value = False
+            continue
+        if a == "--ACTOR_ID":
+            skip_value = True
+            continue
+        if a.startswith("--ACTOR_ID="):
+            continue
+        out.append(a)
+    return [*out, "--ACTOR_ID", str(actor_id)]
+
+
 def start_client_process(
     run_script_path: str,
     *,
@@ -381,7 +492,7 @@ def _read_stdout_chunk(stdout, timeout_s: float = 0.05) -> bytes:
 
 
 async def forward_client_output(
-    process: subprocess.Popen, status: Optional[CombinedTrainingStatus] = None
+    process: subprocess.Popen, status: Optional[CombinedTrainingStatus | ActorOutput] = None
 ) -> None:
     if process.stdout is None:
         return
@@ -426,38 +537,49 @@ async def forward_client_output(
 async def _run_with_optional_client(
     server: LearnerServer, args: argparse.Namespace, status: Optional[CombinedTrainingStatus]
 ) -> None:
-    forward_task: asyncio.Task | None = None
-    client_process: Optional[subprocess.Popen] = None
+    forward_tasks: list[asyncio.Task] = []
+    client_processes: list[subprocess.Popen] = []
 
     try:
         if args.auto_start_client:
             await asyncio.sleep(1.0)
             use_combined = status is not None
-            client_process = start_client_process(
-                "run.py",
-                attach_tty=not use_combined and args.forward_client_output,
-                extra_args=getattr(args, "forwarded_settings_args", []),
-            )
-            if client_process is not None and client_process.stdout is not None:
-                forward_task = asyncio.create_task(
-                    forward_client_output(client_process, status)
+            num_actors = int(getattr(args, "num_actors", 1))
+            for actor_id in range(num_actors):
+                actor_status = ActorOutput(actor_id, status) if use_combined else None
+                # Without the shared status line only one simulator may own the terminal.
+                attach_tty = actor_id == 0 and not use_combined and args.forward_client_output
+                process = start_client_process(
+                    "run.py",
+                    attach_tty=attach_tty,
+                    extra_args=_with_actor_id(getattr(args, "forwarded_settings_args", []), actor_id),
                 )
+                if process is None:
+                    continue
+                client_processes.append(process)
+                if process.stdout is not None:
+                    forward_tasks.append(asyncio.create_task(forward_client_output(process, actor_status)))
 
         await server.run()
     finally:
-        if forward_task is not None and not forward_task.done():
-            forward_task.cancel()
-            try:
-                await forward_task
-            except asyncio.CancelledError:
-                pass
-        if client_process is not None and client_process.poll() is None:
+        if status is not None:
+            status.finish()
+        for task in forward_tasks:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        for client_process in client_processes:
+            if client_process.poll() is not None:
+                continue
             try:
                 client_process.terminate()
                 try:
                     client_process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
-                    print("[run_training] Client process did not terminate, killing...")
+                    print(f"[run_training] Client process {client_process.pid} did not terminate, killing...")
                     client_process.kill()
                     client_process.wait()
             except Exception as exc:
@@ -470,6 +592,9 @@ def main() -> None:
 
     setattr(run_args, "forwarded_settings_args", _client_settings_args(settings_args, run_args))
     setattr(run_args, "settings_namespace", settings_namespace)
+    run_args.num_actors = max(1, int(getattr(Settings, "SAC_NUM_ACTORS", 1)))
+    if run_args.auto_start_client and run_args.num_actors > 1:
+        print(f"[run_training] Starting {run_args.num_actors} simulators (actor ids 0..{run_args.num_actors - 1})")
 
     # Resolve model naming from --model-name convenience.
     # --model-name sets BOTH the save name (when --save-model-name is omitted)
@@ -513,7 +638,7 @@ def main() -> None:
     if run_args.load_model_name is None:
         backup_existing_model_if_present(str(run_args.save_model_name))
 
-    combined_status = CombinedTrainingStatus() if run_args.auto_start_client else None
+    combined_status = CombinedTrainingStatus(run_args.num_actors) if run_args.auto_start_client else None
     server = LearnerServer(
         host=run_args.host,
         port=run_args.port,
@@ -531,6 +656,7 @@ def main() -> None:
         train_frequency=run_args.train_frequency,
         save_replay_buffer=run_args.save_replay_buffer,
         load_replay_buffer=run_args.load_replay_buffer,
+        num_actors=run_args.num_actors if run_args.auto_start_client else 1,
         status_line_callback=(
             combined_status.set_train if combined_status is not None else None
         ),

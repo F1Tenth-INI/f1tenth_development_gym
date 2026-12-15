@@ -76,6 +76,12 @@ class RacingSimulation:
 
         self.step_end_time = 0
 
+        # Simulated sensor readings depend only on the physics state. The world changes only
+        # in physics substeps and resets, so the readings built for on_step_end are reused by
+        # the next control step instead of being simulated a second time.
+        self._world_version = 0
+        self._sensor_cache = {}
+
         
         self.renderer = None
         self.renderer_backend = None
@@ -179,6 +185,9 @@ class RacingSimulation:
         if not Settings.BLANK_MAP:
             self.renderer.update_map(map_path, map_ext)
 
+        # Browser -> simulation controls (restart, pause, speed, ...), web backend only.
+        if self.renderer_backend == "web" and bool(getattr(Settings, "WEB_RENDER_SIM_CONTROLS", True)):
+            self.renderer.enable_sim_controls(token=getattr(Settings, "WEB_RENDER_CONTROL_TOKEN", None))
         if self.renderer_backend == "web" and bool(getattr(Settings, "OPPONENT_LIVE_PLOT", False)):
             from utilities.opponent_live_plot import live_plot_path
             self.renderer.set_opponent_plot_path(live_plot_path())
@@ -265,6 +274,7 @@ class RacingSimulation:
         initial_states = self.get_initial_states()
 
         self.sim_obs = self.world_sim.reset(initial_states=initial_states)
+        self._world_version += 1
         self.lidar_simulator.reset_rng(seed=12345)
         self._reset_all_drivers()
 
@@ -281,6 +291,9 @@ class RacingSimulation:
         # Main loop
         experiment_length = Settings.SIMULATION_LENGTH
         for self.sim_index in trange(experiment_length):
+            if self._process_remote_commands():
+                print("Simulation stopped from the web interface.")
+                break
             self.simulation_step()
             if getattr(self.drivers[0], "lap_limit_reached", False):
                 break
@@ -312,15 +325,23 @@ class RacingSimulation:
         prev_state = agent.state_history[-2]
         control = agent.control_history[-1]
 
-        # Simulate sensors from physics state history (not noisy car_state).
-        imu = IMUSimulator.from_states(state, prev_state, Settings.TIMESTEP_SIM, self.env_car_parameters)
-        motor_sensors = MotorSensorSimulator.from_states(
-            state, prev_state, control, self.env_car_parameters, dt=Settings.TIMESTEP_SIM
-        )
-        simulate_lidar = (
-            driver_index == self.world_sim.ego_idx or Settings.OPPONENTS_SIMULATE_LIDAR
-        )
-        scans = self.lidar_simulator.from_env_state(driver_index, env_state, simulate=simulate_lidar)
+        cached = self._sensor_cache.get(driver_index)
+        if cached is not None and cached[0] == self._world_version:
+            _, imu, motor_sensors, scans = cached
+            imu, motor_sensors, scans = dict(imu), dict(motor_sensors), scans.copy()
+        else:
+            # Simulate sensors from physics state history (not noisy car_state).
+            imu = IMUSimulator.from_states(state, prev_state, Settings.TIMESTEP_SIM, self.env_car_parameters)
+            motor_sensors = MotorSensorSimulator.from_states(
+                state, prev_state, control, self.env_car_parameters, dt=Settings.TIMESTEP_SIM
+            )
+            simulate_lidar = (
+                driver_index == self.world_sim.ego_idx or Settings.OPPONENTS_SIMULATE_LIDAR
+            )
+            scans = self.lidar_simulator.from_env_state(driver_index, env_state, simulate=simulate_lidar)
+            self._sensor_cache[driver_index] = (
+                self._world_version, dict(imu), dict(motor_sensors), scans.copy()
+            )
 
         collision = bool(agent.in_collision) or bool(self.sim_obs['collisions'][driver_index])
         terminated = self.sim_obs['terminated']
@@ -377,6 +398,7 @@ class RacingSimulation:
             self.control_delay_buffer.append(agent_controls)
             agent_controls_execute = self.control_delay_buffer.popleft()
             self.sim_obs = self.world_sim.step(np.array(agent_controls_execute))
+            self._world_version += 1
             self.sim_time += Settings.TIMESTEP_SIM
             self.episode_index += 1
 
@@ -488,6 +510,7 @@ class RacingSimulation:
         
         # Reset simulator to respawn state
         self.sim_obs = self.world_sim.reset(initial_states=np.array(respawn_states))
+        self._world_version += 1
         
         # Reset drivers
         for i in range(self.number_of_drivers):
@@ -594,6 +617,102 @@ class RacingSimulation:
         fade = max(float(Settings.OPPONENTS_ERRATIC_TRACK_FADE_M), 1e-6)
         return float(np.clip(min(into, section - into) / fade, 0.0, 1.0))
 
+    # ------------------------------------------------------------------ #
+    # Remote control from the web renderer (processed between control steps)
+    # ------------------------------------------------------------------ #
+    def _process_remote_commands(self) -> bool:
+        """Apply queued browser commands; blocks while paused. Returns True if a stop was requested."""
+        renderer = getattr(self, "renderer", None)
+        if renderer is None or not hasattr(renderer, "pop_sim_commands"):
+            return False
+        if not hasattr(self, "_sim_paused"):
+            self._sim_paused, self._step_once, self._stop_requested = False, False, False
+            self._last_status_wall = 0.0
+        while True:
+            for command in renderer.pop_sim_commands():
+                try:
+                    self._apply_remote_command(command)
+                except Exception as exc:  # a bad command must never kill the run
+                    print(f"[web control] command {command} failed: {exc!r}")
+            self._publish_sim_status(force=self._sim_paused)
+            if self._stop_requested:
+                return True
+            if not self._sim_paused:
+                return False
+            if self._step_once:
+                self._step_once = False
+                return False
+            # Keep the paused frame visible for pages opened (or reloaded) during the pause.
+            now = time.time()
+            if now - getattr(self, "_last_paused_render_wall", 0.0) > 0.5:
+                self._last_paused_render_wall = now
+                self.render_env(force_publish=True)
+            time.sleep(0.05)
+
+    def _apply_remote_command(self, command):
+        cmd, value = command.get("cmd"), command.get("value")
+        if cmd == "pause":
+            self._sim_paused = True
+        elif cmd == "resume":
+            self._sim_paused = False
+        elif cmd == "toggle_pause":
+            self._sim_paused = not self._sim_paused
+        elif cmd == "step":
+            self._sim_paused, self._step_once = True, True
+        elif cmd == "stop":
+            self._stop_requested = True
+        elif cmd == "restart":
+            # Fresh start from the initial positions (bypasses RESPAWN_ON_RESET's respawn path) and
+            # forget the learned opponent. (Automatic resets after crashes keep the table.)
+            self._clear_respawn_history()
+            self._reset_opponent_table()
+            self.reset()
+            print("[web control] simulation restarted (opponent table cleared)")
+        elif cmd == "speed":
+            if value in (None, "max", "unlimited"):
+                Settings.MAX_SIM_FREQUENCY = None
+            else:
+                factor = float(value)
+                if not (0.05 <= factor <= 50.0):
+                    raise ValueError(f"speed factor {factor} out of range")
+                Settings.MAX_SIM_FREQUENCY = factor / Settings.TIMESTEP_CONTROL  # 1.0 = real time
+            if hasattr(self.renderer, "set_max_sim_frequency"):
+                self.renderer.set_max_sim_frequency(Settings.MAX_SIM_FREQUENCY)
+        elif cmd == "reset_opponent_table":
+            if self._reset_opponent_table():
+                print("[web control] opponent lookup table cleared")
+        self._publish_sim_status(force=True)
+
+    def _reset_opponent_table(self) -> bool:
+        ego = self.drivers[0]
+        if getattr(ego, "opponent_lookup_table", None) is None:
+            return False
+        ego.opponent_lookup_table.reset()
+        ego._lut_last_obs = None
+        ego._overtake_locked = None
+        ego._follow_weight = None
+        return True
+
+    def _publish_sim_status(self, force: bool = False):
+        now = time.time()
+        if not force and now - self._last_status_wall < 0.25:
+            return
+        self._last_status_wall = now
+        ego = self.drivers[0] if getattr(self, "drivers", None) else None
+        max_hz = Settings.MAX_SIM_FREQUENCY
+        status = {
+            "paused": bool(self._sim_paused),
+            "speed": None if max_hz is None else round(max_hz * Settings.TIMESTEP_CONTROL, 3),
+            "sim_time": round(float(getattr(self, "sim_time", 0.0)), 2),
+            "step": int(getattr(self, "sim_index", 0)),
+            "laps": len(getattr(ego, "laptimes", []) or []) if ego is not None else 0,
+            "last_lap_s": (round(float(ego.laptimes[-1]), 2)
+                           if ego is not None and getattr(ego, "laptimes", None) else None),
+            "has_opponent_table": ego is not None and getattr(ego, "opponent_lookup_table", None) is not None,
+            "overtaking": {True: "locked", False: "allowed"}.get(getattr(ego, "_overtake_locked", None)),
+        }
+        self.renderer.set_sim_status(status)
+
     def _update_history_forger_pre_control(self):
         """Feed control history to history-forger before planner updates."""
         if not Settings.FORGE_HISTORY:
@@ -612,10 +731,20 @@ class RacingSimulation:
                 driver.history_forger.update_state_history(self.world_sim.agents[index].state)
 
     
+    def _rendering_active(self):
+        """False without a renderer, or while the web view is paused / no browser is connected."""
+        if self.renderer is None:
+            return False
+        if self.renderer_backend == "web":
+            return self.renderer.has_active_viewer()
+        return True
+
     def on_step_end(self):
         post_step_env = self._build_env_state_snapshot()
+        render_enabled = self._rendering_active()
         for i in range(self.number_of_drivers):
             driver : CarSystem = self.drivers[i]
+            driver.render_enabled = render_enabled
             driver.on_step_end(self.build_driver_observation(i, env_state=post_step_env))
         
     
@@ -627,12 +756,15 @@ class RacingSimulation:
         render_obs['simulation_time'] = self.sim_time
         return render_obs
 
-    def render_env(self):
+    def render_env(self, force_publish: bool = False):
+        if not force_publish and not self._rendering_active():
+            return
         if Settings.RENDER_MODE == "human":
             time.sleep(0.001)
             
         if self.renderer is not None:
             render_obs = self._build_renderer_obs()
+            render_obs["force_publish"] = bool(force_publish)
             if self.renderer_backend in ("web", "pygame"):
                 render_obs["web_overlay"] = build_web_overlay(self.drivers)
 
