@@ -16,7 +16,7 @@ from utilities.Settings import Settings
 from utilities.car_system import CarSystem
 from utilities.random_obstacle_creator import RandomObstacleCreator
 from utilities.car_files.vehicle_parameters import VehicleParameters
-from utilities.waypoint_utils import WP_S_IDX, WP_X_IDX, WP_Y_IDX, WP_PSI_IDX
+from utilities.waypoint_utils import WP_X_IDX, WP_Y_IDX, WP_PSI_IDX
 from utilities.state_utilities import (
     STATE_VARIABLES, POSE_X_IDX, POSE_Y_IDX, POSE_THETA_IDX, POSE_THETA_SIN_IDX, POSE_THETA_COS_IDX, LINEAR_VEL_X_IDX, ANGULAR_VEL_Z_IDX, STEERING_ANGLE_IDX,
     )
@@ -27,6 +27,7 @@ from utilities.lidar_simulator import LidarSimulator
 from utilities.map_scale import scale_positions
 from utilities.motor_sensor_simulator import MotorSensorSimulator
 from utilities.episode_randomization import apply_episode_randomization
+from utilities.erratic_opponent import ErraticOpponent
 from sim.f110_sim.envs.rendering.WebRenderer.overlay_builder import build_web_overlay
 if Settings.DISABLE_GPU:
     os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
@@ -242,7 +243,7 @@ class RacingSimulation:
 
         opponents = []
         waypoint_velocity_factor = (np.random.uniform(-0.05, 0.05) + Settings.OPPONENTS_VEL_FACTOR )
-        for _ in range(Settings.NUMBER_OF_OPPONENTS):
+        for opponent_index in range(Settings.NUMBER_OF_OPPONENTS):
             opponent = CarSystem(
                 Settings.OPPONENTS_CONTROLLER,
                 save_recording=False,
@@ -250,6 +251,7 @@ class RacingSimulation:
             opponent.planner.waypoint_velocity_factor = waypoint_velocity_factor
             opponent.save_recordings = False
             opponent.use_waypoints_from_mpc = Settings.OPPONENTS_GET_WAYPOINTS_FROM_MPC
+            opponent.erratic = ErraticOpponent.from_settings(opponent, opponent_index)
             opponents.append(opponent)
             
         self.drivers = [driver] + opponents
@@ -557,65 +559,18 @@ class RacingSimulation:
             driver.car_state_noiseless = car_state_clean
 
             observation = self.build_driver_observation(index, car_state=car_state)
-            erratic = index > 0 and self._erratic_enabled()
-            if erratic:
-                self._erratic_pre_control(index, driver)
+            erratic = getattr(driver, "erratic", None)
+            if erratic is not None:
+                erratic.before_control()
             angular_control, translational_control = driver.process_observation(observation)
-            if erratic:
-                angular_control = angular_control + self._erratic_gain[index] * self._erratic_state[index][1]
+            if erratic is not None:
+                angular_control = erratic.steering(angular_control)
             self.agent_controls.append([angular_control, translational_control ])
 
         self._update_history_forger_post_control()
 
         # shape: [number_of_drivers, 2]
         return self.agent_controls
-
-    # ------------------------------------------------------------------ #
-    # Erratic opponents (for testing opponent predictors): Ornstein-Uhlenbeck noise on the
-    # opponent's speed factor (slow drift, lap-to-lap pace changes) and on its steering
-    # (lateral line variation). Off unless OPPONENTS_ERRATIC_* std > 0.
-    # ------------------------------------------------------------------ #
-    @staticmethod
-    def _erratic_enabled():
-        return (getattr(Settings, "OPPONENTS_ERRATIC_SPEED_STD", 0.0) > 0.0
-                or getattr(Settings, "OPPONENTS_ERRATIC_STEER_STD", 0.0) > 0.0)
-
-    def _erratic_pre_control(self, index, driver):
-        if not hasattr(self, "_erratic_state"):
-            self._erratic_state = {}
-            self._erratic_gain = {}
-            self._erratic_rng = np.random.default_rng(getattr(Settings, "OPPONENTS_ERRATIC_SEED", 0))
-        if index not in self._erratic_state:
-            self._erratic_state[index] = np.zeros(2)  # [relative speed offset, steering offset]
-            driver._erratic_base_vel_factor = driver.planner.waypoint_velocity_factor
-        dt = Settings.TIMESTEP_CONTROL
-        x = self._erratic_state[index]
-        for k, (std, tau) in enumerate((
-            (Settings.OPPONENTS_ERRATIC_SPEED_STD, Settings.OPPONENTS_ERRATIC_SPEED_TAU),
-            (Settings.OPPONENTS_ERRATIC_STEER_STD, Settings.OPPONENTS_ERRATIC_STEER_TAU),
-        )):
-            x[k] += -x[k] * dt / tau + std * np.sqrt(2.0 * dt / tau) * self._erratic_rng.standard_normal()
-        # the noise keeps evolving everywhere, it only takes effect in the erratic part of the track
-        gain = self._erratic_gain[index] = self._erratic_track_gain(driver)
-        driver.planner.waypoint_velocity_factor = driver._erratic_base_vel_factor * max(0.2, 1.0 + gain * x[0])
-
-    @staticmethod
-    def _erratic_track_gain(driver) -> float:
-        """1 inside the erratic part of the track, 0 outside, linear fade just inside its ends."""
-        start = float(Settings.OPPONENTS_ERRATIC_TRACK_START)
-        end = float(Settings.OPPONENTS_ERRATIC_TRACK_END)
-        if end - start >= 1.0:
-            return 1.0  # whole track
-        wp = driver.waypoint_utils.waypoints
-        xy = np.asarray(driver.car_state_noiseless)[[POSE_X_IDX, POSE_Y_IDX]]
-        i = int(np.argmin(np.sum((wp[:, [WP_X_IDX, WP_Y_IDX]] - xy) ** 2, axis=1)))
-        length = float(wp[-1, WP_S_IDX] + np.hypot(*(wp[0, [WP_X_IDX, WP_Y_IDX]] - wp[-1, [WP_X_IDX, WP_Y_IDX]])))
-        section = ((end - start) % 1.0) * length
-        into = (float(wp[i, WP_S_IDX]) - start * length) % length  # distance into the erratic part
-        if into >= section:
-            return 0.0
-        fade = max(float(Settings.OPPONENTS_ERRATIC_TRACK_FADE_M), 1e-6)
-        return float(np.clip(min(into, section - into) / fade, 0.0, 1.0))
 
     # ------------------------------------------------------------------ #
     # Remote control from the web renderer (processed between control steps)
