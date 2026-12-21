@@ -15,6 +15,10 @@ def initialize_planner(controller: str):
         from Control_Toolkit_ASF.Controllers.MPPILite.mppi_lite_jax_planner import MPPILitePlanner
 
         planner = MPPILitePlanner()
+    elif controller == "mppi-cad":
+        from Control_Toolkit_ASF.Controllers.MPPICAD.mppi_cad_planner import MPPICADPlanner
+
+        planner = MPPICADPlanner()
     elif controller == "rpgd-lite-jax":
         from Control_Toolkit_ASF.Controllers.MPPILite.rpgd_jax_planner import RPGDPlanner
 
