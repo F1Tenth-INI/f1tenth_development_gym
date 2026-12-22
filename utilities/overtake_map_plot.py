@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import os
+import textwrap
 from pathlib import Path
 from typing import Iterable, Mapping, Optional, Sequence
 
@@ -38,6 +39,7 @@ INCIDENT_CSV_FIELDS = [
 
 STATS_CSV_FIELDS = [
     "overtakes",
+    "overtaken",
     "crashes",
     "clean_passes",
     "opponent_crashes",
@@ -165,41 +167,29 @@ def plot_incidents_on_map(
         map_image, map_extent = background
         ax.imshow(map_image, cmap="gray", origin="lower", extent=map_extent, alpha=0.65)
 
-    if overtakes:
-        ego_x, ego_y = _xy(overtakes, "ego_x", "ego_y")
-        opp_x, opp_y = _xy(overtakes, "opponent_x", "opponent_y")
-        opp_ok = np.isfinite(opp_x) & np.isfinite(opp_y)
-        if np.any(opp_ok):
-            ax.scatter(
-                opp_x[opp_ok],
-                opp_y[opp_ok],
-                s=36,
-                c="tab:orange",
-                marker="s",
-                zorder=3,
-                label="Opponent (being passed)",
-            )
-            ax.quiver(
-                opp_x[opp_ok],
-                opp_y[opp_ok],
-                ego_x[opp_ok] - opp_x[opp_ok],
-                ego_y[opp_ok] - opp_y[opp_ok],
-                angles="xy",
-                scale_units="xy",
-                scale=1,
-                width=0.004,
-                color="0.35",
-                zorder=3,
-            )
-        ax.scatter(
-            ego_x,
-            ego_y,
-            s=55,
-            c="tab:red",
-            marker="o",
-            zorder=4,
-            label="Ego overtake",
-        )
+    # Ego passes: opponent square -> arrow -> ego circle. Ego passed by an opponent: ego square -> opponent triangle.
+    ego_passes = [o for o in overtakes if str(o.get("kind", "") or "ego_pass") == "ego_pass"]
+    opponent_passes = [o for o in overtakes if str(o.get("kind", "") or "ego_pass") != "ego_pass"]
+    for passes, passer, passed, passer_style, passed_label in (
+        (ego_passes, "ego", "opponent", ("tab:red", "o", "Ego overtake"), "Opponent (being passed)"),
+        (opponent_passes, "opponent", "ego", ("tab:cyan", "v", "Ego overtaken"), "Ego (being passed)"),
+    ):
+        if not passes:
+            continue
+        passer_x, passer_y = _xy(passes, f"{passer}_x", f"{passer}_y")
+        passed_x, passed_y = _xy(passes, f"{passed}_x", f"{passed}_y")
+        ok = np.isfinite(passed_x) & np.isfinite(passed_y)
+        if np.any(ok):
+            ax.scatter(passed_x[ok], passed_y[ok], s=36, c="tab:orange" if passer == "ego" else "0.4",
+                       marker="s", zorder=3, label=passed_label)
+            ax.quiver(passed_x[ok], passed_y[ok], passer_x[ok] - passed_x[ok], passer_y[ok] - passed_y[ok],
+                      angles="xy", scale_units="xy", scale=1, width=0.004, color="0.35", zorder=3)
+        color, marker, label = passer_style
+        dirty = np.array([str(o.get("fault_reason", "")) == "contact_after_pass" for o in passes])
+        ax.scatter(passer_x[~dirty], passer_y[~dirty], s=55, c=color, marker=marker, zorder=4, label=label)
+        if np.any(dirty):
+            ax.scatter(passer_x[dirty], passer_y[dirty], s=55, facecolors="none", edgecolors=color, marker=marker,
+                       linewidths=1.6, zorder=4, label=f"{label} with contact after")
 
     crash_styles = (
         ("opponent", "ego", "tab:purple", "P", "Opponent crash (ego at fault)"),
@@ -284,7 +274,8 @@ def plot_incidents_on_map(
     stats = RaceJudge.summarize(overtakes, crashes)
     ax.set_xlabel("X [m]")
     ax.set_ylabel("Y [m]")
-    ax.set_title(f"Incidents on {Settings.MAP_NAME}\n{RaceJudge.format_summary(stats)}")
+    summary = textwrap.fill(RaceJudge.format_summary(stats), width=80)
+    ax.set_title(f"Incidents on {Settings.MAP_NAME}\n{summary}", fontsize=10)
     ax.set_aspect("equal", adjustable="box")
     ax.grid(True, alpha=0.3)
     if overtakes or crashes:

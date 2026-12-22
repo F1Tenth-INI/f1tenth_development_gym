@@ -34,6 +34,8 @@ LAYER_HISTORY_PRIOR = "history_prior"
 LAYER_HISTORY_PRIOR_FULL = "history_prior_full"
 LAYER_MPC_ROLLOUTS = "mpc.rollouts"
 LAYER_MPC_OPTIMAL = "mpc.optimal"
+# Another car's optimal trajectory from the ego's planner (mppi-dual-agent). Generic layer: web / pygame draw it.
+LAYER_MPC_OPPONENT_OPTIMAL = "mpc.opponent_optimal"
 LAYER_STEERING_ARROW = "steering_arrow"
 LAYER_EMERGENCY_SLOWDOWN = "emergency_slowdown"
 

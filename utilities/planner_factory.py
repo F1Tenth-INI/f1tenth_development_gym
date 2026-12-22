@@ -22,6 +22,10 @@ def initialize_planner(controller: str):
         from Control_Toolkit_ASF.Controllers.MPPICpp.mppi_cpp_planner import MPPICppPlanner
 
         planner = MPPICppPlanner()
+    elif controller == "mppi-dual-agent":
+        from Control_Toolkit_ASF.Controllers.MPPICpp.mppi_dual_agent_planner import MPPIDualAgentPlanner
+
+        planner = MPPIDualAgentPlanner()
     elif controller == "rpgd-cpp":
         from Control_Toolkit_ASF.Controllers.MPPICpp.rpgd_cpp_planner import RPGDCppPlanner
 

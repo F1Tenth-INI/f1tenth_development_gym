@@ -970,15 +970,26 @@ class CarSystem:
         return control + self.control_noise
 
     def _save_incidents(self) -> None:
-        """Save the recorded crashes (CSV, statistics and map plot) next to the recording."""
+        """Save the recorded crashes and overtakes (CSV, statistics and map plot) next to the recording.
+        Without a recording only the summary is printed."""
+        if int((self.driver_observation or {}).get("driver_index", 0) or 0) != 0:
+            return  # the incident tracker runs for the ego only
         crashes = self.incident_tracker.crash_events
-        if not crashes:
+        overtakes = self.incident_tracker.overtake_events
+        from utilities.RaceJudge import RaceJudge
+
+        if self.recorder is None:
+            print(f"[incidents] {RaceJudge.format_summary(RaceJudge.summarize(overtakes, crashes))}"
+                  " (no recording: files not saved)")
+            return
+        if not crashes and not overtakes:
+            print("[incidents] none recorded this run")
             return
         from utilities.overtake_map_plot import save_and_plot_incidents
 
         try:
             save_and_plot_incidents(
-                [], crashes, csv_filepath=self.recorder.csv_filepath, show=False
+                overtakes, crashes, csv_filepath=self.recorder.csv_filepath, show=False
             )
         except Exception as exc:  # must not stop the recording from being finalized
             print(f"[incidents] could not save: {exc}")
@@ -993,6 +1004,7 @@ class CarSystem:
 
         self._simulation_ended = True
         if self.recorder is None:
+            self._save_incidents()  # prints the summary only
             return
 
         if self.recorder.recording_mode == "offline":

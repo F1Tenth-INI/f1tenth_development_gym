@@ -95,6 +95,7 @@ class RenderUtils:
         self.gap_visualization_color = (0, 255, 0)
         self.mppi_visualization_color = (250, 25, 30)
         self.optimal_trajectory_visualization_color = (255, 165, 0)
+        self.opponent_optimal_trajectory_visualization_color = (170, 90, 255)
         self.target_point_visualization_color = (255, 204, 0)
         self.position_history_color = (0, 204, 0)
         self.obstacle_visualization_color = (255, 0, 0)
@@ -117,6 +118,7 @@ class RenderUtils:
         self.rollout_trajectory: Optional[np.ndarray] = None
         self.traj_cost =None
         self.optimal_trajectory = None
+        self.opponent_optimal_trajectory = None  # (n, horizon, state): other cars' plans (mppi-dual-agent)
         self.largest_gap_middle_point = None
         self.target_point = None
         self.car_state = None
@@ -277,6 +279,11 @@ class RenderUtils:
             self.optimal_trajectory,
             color=self.optimal_trajectory_visualization_color,
         )
+        scene.set_trajectories(
+            _ra.LAYER_MPC_OPPONENT_OPTIMAL,
+            self.opponent_optimal_trajectory,
+            color=self.opponent_optimal_trajectory_visualization_color,
+        )
         if self.emergency_slowdown_sprites is not None:
             scene.set_sprite(
                 _ra.LAYER_EMERGENCY_SLOWDOWN,
@@ -354,9 +361,12 @@ class RenderUtils:
         if prior_full_past_car_states is not None: self.past_car_states_prior_full = prior_full_past_car_states
         self.sync_scene()
 
-    def update_mpc(self, rollout_trajectory, optimal_trajectory):
+    def update_mpc(self, rollout_trajectory, optimal_trajectory, opponent_optimal_trajectory=None):
+        """opponent_optimal_trajectory: optional plans of other cars from this planner (mppi-dual-agent),
+        drawn in their own color (web and pygame backends)."""
         self.rollout_trajectory = rollout_trajectory
         self.optimal_trajectory = optimal_trajectory
+        self.opponent_optimal_trajectory = opponent_optimal_trajectory
         self.sync_scene()
 
     def update_pp(self, target_point):

@@ -34,6 +34,7 @@ REASON_WALL = "wall"
 REASON_LEAVE_TRACK = "leave_track"
 REASON_SPIN = "spin"
 REASON_CLEAN_PASS = "clean_pass"
+REASON_CONTACT_AFTER_PASS = "contact_after_pass"  # contact with the passed car shortly after an overtake
 REASON_UNKNOWN = "unknown"
 
 
@@ -143,13 +144,19 @@ class RaceJudge:
                 fault = str(crash.get("fault", "") or FAULT_EGO)
                 opponent_fault_counts[fault] += 1
 
-        n_overtakes = len(overtakes)
+        # Overtake events have kind "ego_pass" (ego passed an opponent) or "opponent_pass" (ego was passed).
+        # Older events without a kind count as ego passes.
+        ego_passes = [o for o in overtakes if str(o.get("kind", "") or "ego_pass") == "ego_pass"]
+        n_overtakes = len(ego_passes)
+        n_overtaken = len(overtakes) - n_overtakes
+        n_clean = sum(1 for o in ego_passes if str(o.get("fault_reason", "")) != REASON_CONTACT_AFTER_PASS)
         n_crashes = len(crashes)
         n_opp = int(kind_counts.get("opponent", 0))
         ego_fault_hits = int(opponent_fault_counts.get(FAULT_EGO, 0))
         opponent_fault_hits = int(opponent_fault_counts.get(FAULT_OPPONENT, 0))
         return {
             "overtakes": n_overtakes,
+            "overtaken": n_overtaken,
             "crashes": n_crashes,
             "opponent_crashes": n_opp,
             "ego_fault_opponent_crashes": ego_fault_hits,
@@ -157,13 +164,14 @@ class RaceJudge:
             "wall_crashes": int(kind_counts.get("wall", 0)),
             "leave_track_crashes": int(kind_counts.get("leave_track", 0)),
             "spin_crashes": int(kind_counts.get("spin", 0)),
-            "clean_passes": n_overtakes,
+            "clean_passes": n_clean,
         }
 
     @staticmethod
     def format_summary(stats: Mapping) -> str:
         return (
-            f"{int(stats.get('overtakes', 0))} overtakes, "
+            f"{int(stats.get('overtakes', 0))} overtakes ({int(stats.get('clean_passes', 0))} clean), "
+            f"overtaken {int(stats.get('overtaken', 0))}, "
             f"{int(stats.get('crashes', 0))} crashes "
             f"(opp {int(stats.get('opponent_crashes', 0))}: "
             f"ego-fault {int(stats.get('ego_fault_opponent_crashes', 0))} / "

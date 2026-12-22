@@ -1,5 +1,5 @@
 // Python modules (nanobind) used by mppi_cpp_planner.py. Compiled once per backend:
-//   mppi_cpu_ext:  MPPICpu (plain C++ threads), the default, and RPGDCpu (rpgd-cpp)
+//   mppi_cpu_ext:  MPPICpu (plain C++ threads), the default, RPGDCpu (rpgd-cpp) and MPPIDualCpu (mppi-dual-agent)
 //   mppi_sycl_ext: MPPISycl (Intel oneAPI DPC++), with -DMPPI_BACKEND_SYCL
 #include <cstring>
 #include <optional>
@@ -19,6 +19,7 @@ using Planner = mppi::MPPISycl;
 using DeviceArg = std::string;  // "gpu", "cpu" or "" (default)
 #else
 #include "mppi_cpu.hpp"
+#include "mppi_dual_cpu.hpp"
 #include "rpgd_cpu.hpp"
 #define MPPI_MODULE mppi_cpu_ext
 using Planner = mppi::MPPICpu;
@@ -216,5 +217,116 @@ NB_MODULE(MPPI_MODULE, m) {
             },
             "cost_weights"_a)
         .def_prop_ro("device_name", &mppi::RPGDCpu::device_name);
+
+    m.attr("N_JOINT_WEIGHTS") = mppi::N_JOINT_WEIGHTS;
+    nb::class_<mppi::MPPIDualCpu>(m, "DualPlanner")
+        .def(
+            "__init__",
+            [](mppi::MPPIDualCpu* self, int n_threads, int batch_size, int horizon, int intermediate_steps,
+               int delay_steps, int max_waypoints, int n_render, float dt, Array noise_std, int noise_knot_spacing,
+               Array control_min, Array control_max, bool motor_pid, uint64_t seed, Array car_params,
+               Array cost_weights, Array joint_weights, Array wall_distance, Array wall_meta, Array corners,
+               Array lengths, Array widths, int weighting, bool high_priority) {
+                constexpr int C = mppi::N_CARS;
+                mppi::DualConfig c;
+                c.batch_size = batch_size;
+                c.horizon = horizon;
+                c.intermediate_steps = intermediate_steps;
+                c.delay_steps = delay_steps;
+                c.max_waypoints = max_waypoints;
+                c.n_render = n_render;
+                c.dt = dt;
+                c.noise_knot_spacing = noise_knot_spacing;
+                c.motor_pid = motor_pid;
+                c.seed = seed;
+                c.weighting = weighting;
+                check_size("noise_std", noise_std.size(), C * 2);
+                check_size("control_min", control_min.size(), C * 2);
+                check_size("control_max", control_max.size(), C * 2);
+                for (int i = 0; i < C; ++i)
+                    for (int k = 0; k < 2; ++k) {
+                        c.cars[i].noise_std[k] = noise_std.data()[i * 2 + k];
+                        c.cars[i].control_min[k] = control_min.data()[i * 2 + k];
+                        c.cars[i].control_max[k] = control_max.data()[i * 2 + k];
+                    }
+
+                mppi::CarParams p[C];
+                check_size("car_params", car_params.size(), C * sizeof(mppi::CarParams) / sizeof(float));
+                std::memcpy(p, car_params.data(), sizeof(p));
+                mppi::CostWeights w[C];
+                check_size("cost_weights", cost_weights.size(), C * mppi::N_COST_WEIGHTS);
+                std::memcpy(w, cost_weights.data(), sizeof(w));
+                mppi::JointWeights jw;
+                check_size("joint_weights", joint_weights.size(), mppi::N_JOINT_WEIGHTS);
+                std::memcpy(&jw, joint_weights.data(), sizeof(jw));
+
+                if (wall_distance.ndim() != 2) throw std::invalid_argument("wall_distance must be 2D");
+                check_size("wall_meta", wall_meta.size(), 5);
+                check_size("corners", corners.size(), C * 8);
+                check_size("lengths", lengths.size(), C);
+                check_size("widths", widths.size(), C);
+                float corner_array[C][4][2];
+                std::memcpy(corner_array, corners.data(), sizeof(corner_array));
+                new (self) mppi::MPPIDualCpu(n_threads, c, p, w, jw, wall_distance.data(), int(wall_distance.shape(0)),
+                                             int(wall_distance.shape(1)), wall_meta.data(), corner_array,
+                                             lengths.data(), widths.data(), high_priority);
+            },
+            "n_threads"_a, "batch_size"_a, "horizon"_a, "intermediate_steps"_a, "delay_steps"_a, "max_waypoints"_a,
+            "n_render"_a, "dt"_a, "noise_std"_a, "noise_knot_spacing"_a, "control_min"_a, "control_max"_a,
+            "motor_pid"_a, "seed"_a, "car_params"_a, "cost_weights"_a, "joint_weights"_a, "wall_distance"_a,
+            "wall_meta"_a, "corners"_a, "lengths"_a, "widths"_a, "weighting"_a = 1, "high_priority"_a = true)
+        .def(
+            "plan",
+            [](mppi::MPPIDualCpu& self, Array state, Array waypoints0, Array waypoints1, Array sent_controls,
+               std::optional<Array> noise, OutArray out_plan, OutArray out_trajectory, OutArray out_costs,
+               OutArray out_plan_cost_parts, OutArray out_rollouts) {
+                const auto& c = self.config();
+                check_size("state", state.size(), mppi::NX2);
+                for (const Array* wp : {&waypoints0, &waypoints1})
+                    if (wp->ndim() != 2 || wp->shape(1) != mppi::NWP)
+                        throw std::invalid_argument("waypoints must have shape (n, 10)");
+                check_size("sent_controls", sent_controls.size(), size_t(c.delay_steps) * mppi::NU2);
+                if (noise) check_size("noise", noise->size(), size_t(c.batch_size) * c.horizon * mppi::NU2);
+                check_size("out_plan", out_plan.size(), size_t(c.horizon) * mppi::NU2);
+                check_size("out_trajectory", out_trajectory.size(), size_t(c.horizon) * mppi::NX2);
+                check_size("out_costs", out_costs.size(), size_t(c.batch_size));
+                check_size("out_plan_cost_parts", out_plan_cost_parts.size(), 3);
+                check_size("out_rollouts", out_rollouts.size(), size_t(c.n_render) * c.horizon * mppi::NX2);
+                nb::gil_scoped_release release;
+                self.plan(state.data(), waypoints0.data(), int(waypoints0.shape(0)), waypoints1.data(),
+                          int(waypoints1.shape(0)), sent_controls.data(), noise ? noise->data() : nullptr,
+                          out_plan.data(), out_trajectory.data(), out_costs.data(), out_plan_cost_parts.data(),
+                          out_rollouts.data());
+            },
+            "state"_a, "waypoints0"_a, "waypoints1"_a, "sent_controls"_a, "noise"_a.none(), "out_plan"_a,
+            "out_trajectory"_a, "out_costs"_a, "out_plan_cost_parts"_a, "out_rollouts"_a)
+        .def("reset", &mppi::MPPIDualCpu::reset)
+        .def(
+            "set_cost_weights",
+            [](mppi::MPPIDualCpu& self, int car, Array cost_weights) {
+                mppi::CostWeights w;
+                check_size("cost_weights", cost_weights.size(), mppi::N_COST_WEIGHTS);
+                std::memcpy(&w, cost_weights.data(), sizeof(w));
+                self.set_weights(car, w);
+            },
+            "car"_a, "cost_weights"_a)
+        .def(
+            "set_joint_weights",
+            [](mppi::MPPIDualCpu& self, Array joint_weights) {
+                mppi::JointWeights jw;
+                check_size("joint_weights", joint_weights.size(), mppi::N_JOINT_WEIGHTS);
+                std::memcpy(&jw, joint_weights.data(), sizeof(jw));
+                self.set_joint_weights(jw);
+            },
+            "joint_weights"_a)
+        .def(
+            "car_clearance",
+            [](mppi::MPPIDualCpu&, Array state, float length0, float width0, float length1, float width1) {
+                check_size("state", state.size(), mppi::NX2);
+                const auto c0 = mppi::make_body_circles(length0, width0), c1 = mppi::make_body_circles(length1, width1);
+                return mppi::car_clearance(state.data(), state.data() + mppi::NX, c0, c1);
+            },
+            "state"_a, "length0"_a, "width0"_a, "length1"_a, "width1"_a)
+        .def_prop_ro("device_name", &mppi::MPPIDualCpu::device_name);
 #endif
 }

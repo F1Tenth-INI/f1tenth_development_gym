@@ -17,13 +17,20 @@ class Settings():
     BLANK_MAP = False  # If True, skip setting map for all sensors (no borders, no scans, no crashes possible)
 
     # Controller Settings
-    CONTROLLER = 'mppi-cpp' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'mppi-cpp', 'rpgd-cpp', 'example'
+    CONTROLLER = 'mppi-cpp' # Options: 'manual','mpc','ftg',neural,'pp','stanley', 'mppi-lite', 'mppi-lite-jax', 'sac_agent', 'rpgd-lite-jax', 'mppi-cpp', 'mppi-dual-agent', 'rpgd-cpp', 'example'
     # mppi-cpp (C++ MPPI Lite, build with Control_Toolkit_ASF/Controllers/MPPICpp/build.sh)
     MPPI_CPP_BACKEND = None  # 'cpu' (C++ threads), 'sycl' (Intel GPU) or None: sycl if built and loadable, else cpu
     MPPI_CPP_THREADS = None  # cpu backend and rpgd-cpp: number of threads, None = hardware threads minus 2 (minus 1 below 8)
     MPPI_CPP_DEVICE = None  # sycl backend: 'gpu', 'cpu' or None (SYCL default device, prefers a GPU)
     MPPI_CPP_AUTO_BUILD = True  # mppi-cpp / rpgd-cpp: compile the C++ module on start if missing or older than its sources
     MPPI_CPP_HIGH_PRIORITY = True  # cpu backend and rpgd-cpp: raise the planner threads' priority (macOS: QoS user-interactive; Linux: nice -10, needs root/CAP_SYS_NICE)
+    # mppi-dual-agent: one mppi-cpp MPPI over ego + 1 opponent (joint state, both cars' controls, car-car collision cost).
+    # Use with NUMBER_OF_OPPONENTS = 1 and OPPONENTS_CONTROLLER = 'mppi-dual-agent'. See MPPICpp/mppi_dual_agent_planner.py
+    MPPI_DUAL_OPPONENT_CAR_PARAMETER_FILE = None  # opponent car model; None: OPPONENT_CAR_PARAMETER_FILE, then CONTROLLER_CAR_PARAMETER_FILE
+    MPPI_DUAL_EGO_COST_WEIGHTS = None  # dict overriding mppi-cpp's DEFAULT_COST_WEIGHTS for the ego, e.g. {'progress': 4.0}
+    MPPI_DUAL_OPPONENT_COST_WEIGHTS = None  # same for the opponent, e.g. {'terminal_speed_factor': 0.7}
+    MPPI_DUAL_JOINT_WEIGHTS = None  # dict overriding DEFAULT_JOINT_WEIGHTS: car_proximity, car_margin, car_crash, car_crash_margin, temperature
+    MPPI_DUAL_WEIGHTING = 'per_car'  # 'per_car': each car's plan weighted by own + collision cost; 'joint': one softmax over the summed cost
     MOTOR_PID_IN_CAR_MODEL = False  # If True: control[1] is desired speed and PI is used. If False: control[1] is direct acceleration.
 
     TIMESTEP_CONTROL = 0.04    # Multiple of 0.01; how often to recalculate control input
@@ -158,9 +165,9 @@ class Settings():
 
     # Experiment Settings
     NUMBER_OF_EXPERIMENTS = 1  # How many times to run the car racing experiment
-    EXPERIMENT_MAX_LENGTH = 8000  # In sim timesteps: Length until the simulation is reset
-    SIMULATION_LENGTH = 8000 # In sim timesteps: Length until the simulation is terminated
-    MAX_EPISODE_LENGTH = 2048 
+    EXPERIMENT_MAX_LENGTH = 800000  # In sim timesteps: Length until the simulation is reset
+    SIMULATION_LENGTH = 10000 # In sim timesteps: Length until the simulation is terminated
+    MAX_EPISODE_LENGTH = 12048 
 
 
     ## Noise ##

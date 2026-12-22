@@ -8,7 +8,8 @@ backends:
 | `cpu` | any CPU: macOS (Apple Silicon or Intel), Linux, the car | a C++17 compiler (Xcode command line tools, gcc, clang) |
 | `sycl` | Intel GPUs (e.g. integrated Arc of Core Ultra), or the CPU | Intel oneAPI DPC++ (`icpx`), Linux/Windows |
 
-The cpu module also has `rpgd-cpp`, a port of `rpgd-lite-jax` (see [RPGD](#rpgd-cpp) below).
+The cpu module also has `rpgd-cpp`, a port of `rpgd-lite-jax` (see [RPGD](#rpgd-cpp) below), and
+`mppi-dual-agent`, one MPPI over ego + opponent (see [mppi-dual-agent](#mppi-dual-agent)).
 
 ## Build
 
@@ -131,6 +132,54 @@ part of the horizon, linearly interpolated in between. 1 is the old white noise,
 Not ported: the residual car model (`MODEL_TYPE = 'residual'`, off by default) and the 4-substep rendering of the best
 plan's trajectory (rpgd-cpp draws the 1-substep trajectory that the cost uses).
 
+## mppi-dual-agent
+
+One MPPI over the joint system of the ego (driver 0) and one opponent (driver 1): MPC state = both car states
+(2 x 10), MPC output = both cars' controls `[ego steer, ego accel, opp steer, opp accel]`. Same car model, single-car
+cost and smooth sampling noise as mppi-cpp; each car has its own car parameters, control limits, noise and cost
+weights. Cpu module only.
+
+```bash
+python run.py --CONTROLLER mppi-dual-agent --NUMBER_OF_OPPONENTS 1 --OPPONENTS_CONTROLLER mppi-dual-agent \
+    --OPPONENT_CAR_PARAMETER_FILE ini2_car_parameters.yml \
+    --MPPI_DUAL_OPPONENT_COST_WEIGHTS "{'progress': 0.0, 'speed': 5.0, 'speed_factor': 0.5, 'terminal_speed_factor': 0.5}"
+```
+
+Both drivers' planners share one solver: whichever is called first in a control step solves, the other gets the same
+result, and each applies its own car's controls. With another `OPPONENTS_CONTROLLER` the opponent drives itself and
+the joint plan is only the ego's interaction-aware prediction of it. Sim only: the planner reads both cars' states
+from the observation's `env_state`.
+
+- **Car models**: ego `CONTROLLER_CAR_PARAMETER_FILE`; opponent `MPPI_DUAL_OPPONENT_CAR_PARAMETER_FILE`, else
+  `OPPONENT_CAR_PARAMETER_FILE` (the file the sim uses for the opponent), else `CONTROLLER_CAR_PARAMETER_FILE`.
+  Each car's size also sets its wall-cost corners and its collision body.
+- **Cost per joint sample**: ego cost + opponent cost (mppi-cpp's `stage_cost` / `terminal_cost` /
+  `smoothness_cost`, each with its own weights: `MPPI_DUAL_EGO_COST_WEIGHTS` / `MPPI_DUAL_OPPONENT_COST_WEIGHTS`
+  override `DEFAULT_COST_WEIGHTS`) + car-car collision cost (`MPPI_DUAL_JOINT_WEIGHTS` overrides
+  `DEFAULT_JOINT_WEIGHTS`): each body is 3 circles along its length, the clearance is the smallest gap between the
+  two cars' circles, cost `car_proximity * relu(car_margin - clearance)^2` plus `car_crash` per step with
+  clearance < `car_crash_margin` (as the wall terms). `OPPONENTS_VEL_FACTOR` is not used.
+- **Weighting** (`MPPI_DUAL_WEIGHTING`):
+  - `per_car` (default): car i's controls are averaged with weights `exp(-(cost_i + collision) / temperature)`.
+    Cars further apart than the margin (over the whole horizon of every sample) are each exactly mppi-cpp; close
+    together each car plans against the other's sampled plans with the shared collision cost.
+  - `joint`: one softmax over the sum of all three for both cars (the centralized optimum of the sum). Each sample
+    perturbs both cars, so the other car's cost adds noise to a car's weights: on RCA2 the ego stalled twice in
+    2000 steps (reset as stuck) with no other car near; `per_car` drove the same run without a reset.
+
+RCA2, 2000 steps (`--SURFACE_FRICTION 0.75`, CI start), batch 1024:
+
+| | resets | car-car contact | laps |
+|---|---|---|---|
+| both sim1, same weights, `per_car` | 0 | none (closest 2.2 m) | 19.7-20.8 s |
+| both sim1, same weights, `joint` | 2 (ego stuck) | none | 22.5-28 s |
+| opponent ini2 at half speed, `per_car` | 1 (ego off track at 12 m/s, opponent 26 m away) | none (closest 0.21 m), ego overtakes | ego 20.1-20.7 s |
+| same, collision cost off | ego rams the opponent at ~13 s, every episode | | none |
+
+With the opponent's noise set to zero and the cars apart, the ego plan matches `mppi-cpp` for the same noise to
+~3e-7 (`DualAgentSolver.plan(state, waypoints, noise=...)`). One joint solve: 1.2 ms on 30 threads, 5.2 ms on 4
+threads (mppi-cpp batch 512 on 4 threads: ~2 ms).
+
 ## Layout
 
 | File | |
@@ -141,12 +190,15 @@ plan's trajectory (rpgd-cpp draws the 1-substep trajectory that the cost uses).
 | `cpp/mppi_core/mppi.hpp` | One sample's rollout and cost, and the plan's trajectory: shared by both backends |
 | `cpp/mppi_core/ad.hpp` | Reverse-mode automatic differentiation (tape) for the templated car model and cost |
 | `cpp/mppi_core/rpgd.hpp` | RPGD: one plan's cost, its gradient, the Adam steps |
+| `cpp/mppi_core/dual.hpp` | mppi-dual-agent: joint rollout of two cars, car-car collision cost |
 | `cpp/mppi_cpu.cpp` | cpu backend: samples on a persistent thread pool, weighting on the calling thread |
 | `cpp/mppi_sycl.cpp` | sycl backend: 2 kernels per control step (rollouts, then weighting + plan trajectory) |
 | `cpp/rpgd_cpu.cpp` | rpgd-cpp: plans on the thread pool (cpu module only) |
+| `cpp/mppi_dual_cpu.cpp` | mppi-dual-agent: joint samples on the thread pool, per-car or joint weighting (cpu module only) |
 | `cpp/bindings.cpp` | Python module (nanobind), compiled once per backend |
 | `mppi_cpp_planner.py` | The mppi-cpp controller used by `planner_factory.py` |
 | `rpgd_cpp_planner.py` | The rpgd-cpp controller |
+| `mppi_dual_agent_planner.py` | The mppi-dual-agent controller (shared joint solver for both drivers) |
 
 `mppi_core` is plain C++ templated on the scalar type: `float` for MPPI, `Var` (ad.hpp) for RPGD gradients.
 Not ported: the optional Savitzky-Golay plan filter of the JAX planner (off by default there).
