@@ -1,0 +1,61 @@
+# Deliberately wrong model of sim1, to test what mppi-cpp's learned residual can correct (MPPICpp/README.md): for
+# CONTROLLER_CAR_PARAMETER_FILE, with sim1 as the simulated car. Not a real car.
+
+
+mu: 0.71  # sim1: 0.61
+
+lf: 0.115  # sim1: 0.135
+lr: 0.141  # sim1: 0.121
+l_wb: 0.256  # bench
+h: 0.08  # sim1: 0.047
+m: 3.8  # sim1: 2.98
+I_z: 0.07  # sim1: 0.0195
+g: 9.81  # gravity [m/s²]
+
+width: 0.19  # bench
+length: 0.41  # bench
+
+s_min: -0.6  # sim1: -0.466
+s_max: 0.6  # sim1: 0.434
+sv_min: -3.2
+sv_max: 3.2
+
+a_max: 15.0  # sim1: 10
+a_min: -15.0  # sim1: -10
+v_min: -5.0
+v_max: 15.0
+v_switch: 4.0  # sim1: 7.3: here the controller expects weak acceleration from 4 m/s on
+
+servo_p: 8.0  # sim1: 21.2
+steering_diff_low: 0.0  # steering deadband [rad]
+
+C_Pf:  # Pacejka front (B, C, D, E)
+  - 5.0
+  - 1.4
+  - 1.0
+  - 0.0
+
+C_Pr:  # Pacejka rear (B, C, D, E)
+  - 8.0
+  - 1.1
+  - 1.0
+  - 0.0
+
+c_rr: 0.05  # sim1: 0.145
+v_dead: 0.05  # velocity deadband for resistance sign at low speed [m/s]
+curve_resistance_factor: 0.0  # extra drag from lateral tire forces when cornering (now covered by -F_yf*sin(delta) in the model)
+
+imu_x: 0.15
+imu_y: 0.0
+lidar_x: 0.27  # tf base_link -> laser on the physical cars
+
+wheel_radius: 0.030876  # bench
+motor_command_gain: 11.5  # speed-PI mode only: motor current from commanded speed [A/(m/s)]
+motor_current_offset: 4.0  # speed-PI mode only: motor current offset at zero command [A]
+velocity_to_current_gain: 0.0  # = racecar/config/yokomo1/vesc.yaml (2026-11-03)
+acceleration_to_current_gain: 8.938  # = vesc.yaml
+deceleration_to_current_gain: 4.0  # = vesc.yaml
+motor_current_max_a: 65.0  # max drive motor current [A]
+max_brake_current: 50.0  # max regen/brake motor current [A]
+speed_to_erpm_gain: 3496.2  # bench
+speed_to_erpm_offset: 0.0  # = vesc.yaml (ERPM check 2026-11-03)

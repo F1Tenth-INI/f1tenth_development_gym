@@ -2,6 +2,7 @@
 //   mppi_cpu_ext:  MPPICpu (plain C++ threads), the default, and RPGDCpu (rpgd-cpp)
 //   mppi_sycl_ext: MPPISycl (Intel oneAPI DPC++), with -DMPPI_BACKEND_SYCL
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -126,6 +127,56 @@ NB_MODULE(MPPI_MODULE, m) {
                 self.set_weights(w);
             },
             "cost_weights"_a)
+#ifndef MPPI_BACKEND_SYCL
+        .def(
+            "set_residual",
+            // Matrices as in PyTorch, (outputs, inputs)
+            [](Planner& self, Array A1, Array a1, Array A2, Array a2, Array A3, Array a3, Array xm, Array xs, Array ym,
+               Array ys, Array lo, Array hi, Array R) {
+                using namespace mppi;
+                auto net = std::make_shared<ResidualNet>();
+                auto matrix = [](const char* name, const Array& in, float* out, int n_out, int n_in) {
+                    check_size(name, in.size(), size_t(n_out) * n_in);
+                    for (int j = 0; j < n_in; ++j)
+                        for (int i = 0; i < n_out; ++i) out[j * n_out + i] = in.data()[i * n_in + j];
+                };
+                matrix("A1", A1, &net->A1[0][0], RES_NH, RES_NIN);
+                matrix("a1", a1, net->a1, RES_NH, 1);
+                matrix("A2", A2, &net->A2[0][0], RES_NH, RES_NH);
+                matrix("a2", a2, net->a2, RES_NH, 1);
+                matrix("A3", A3, &net->A3[0][0], RES_NOUT, RES_NH);
+                matrix("a3", a3, net->a3, RES_NOUT, 1);
+                matrix("xm", xm, net->xm, RES_NIN, 1);
+                matrix("xs", xs, net->xs, RES_NIN, 1);
+                matrix("ym", ym, net->ym, RES_NOUT, 1);
+                matrix("ys", ys, net->ys, RES_NOUT, 1);
+                matrix("lo", lo, net->lo, RES_NOUT, 1);
+                matrix("hi", hi, net->hi, RES_NOUT, 1);
+                matrix("R", R, &net->R[0][0], RES_NH + 1, RES_NH + 1);
+                self.set_residual(net);
+            },
+            "A1"_a, "a1"_a, "A2"_a, "a2"_a, "A3"_a, "a3"_a, "xm"_a, "xs"_a, "ym"_a, "ys"_a, "lo"_a, "hi"_a, "R"_a)
+        .def("clear_residual", [](Planner& self) { self.set_residual(nullptr); })
+        .def(
+            "set_history",
+            [](Planner& self, Array features) {
+                check_size("features", features.size(), 2 * mppi::RES_NF);
+                self.set_history(features.data());
+            },
+            "features"_a)
+        .def("set_speed_limit", &Planner::set_speed_limit, "v"_a)
+        .def("set_uncertainty_weight", &Planner::set_uncertainty_weight, "w"_a)
+        .def(
+            "model_steps",
+            [](Planner& self, Array states, Array controls, OutArray out) {
+                const size_t n = states.size() / mppi::NX;
+                check_size("states", states.size(), n * mppi::NX);
+                check_size("controls", controls.size(), n * mppi::NU);
+                check_size("out", out.size(), n * mppi::NX);
+                self.model_steps(int(n), states.data(), controls.data(), out.data());
+            },
+            "states"_a, "controls"_a, "out"_a)
+#endif
         .def_prop_ro("device_name", &Planner::device_name);
 
 #ifndef MPPI_BACKEND_SYCL

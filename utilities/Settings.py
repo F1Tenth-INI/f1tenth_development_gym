@@ -24,6 +24,14 @@ class Settings():
     MPPI_CPP_DEVICE = None  # sycl backend: 'gpu', 'cpu' or None (SYCL default device, prefers a GPU)
     MPPI_CPP_AUTO_BUILD = True  # mppi-cpp / rpgd-cpp: compile the C++ module on start if missing or older than its sources
     MPPI_CPP_HIGH_PRIORITY = True  # cpu backend and rpgd-cpp: raise the planner threads' priority (macOS: QoS user-interactive; Linux: nice -10, needs root/CAP_SYS_NICE)
+    MPPI_CPP_RESIDUAL = None  # 'mlp': learn the error of the controller's car model while driving and add it to the rollouts (cpu backend). None: car model alone. Training runs in real time: set MAX_SIM_FREQUENCY = 25
+    MPPI_CPP_RESIDUAL_SMOOTHING = True  # train on states smoothed with the measurements before and after them. Needed with state noise, no harm without
+    MPPI_CPP_RESIDUAL_MEMORY = 20000  # most recent transitions a fit uses (25 per second of driving)
+    MPPI_CPP_RESIDUAL_UNCERTAINTY_WEIGHT = 300.0  # cost per rollout step for states and controls the residual has little data for, fades in between 2500 and 5000 transitions. 0: off
+    MPPI_CPP_RESIDUAL_SPEED_RAMP = None  # (start, step, end) [m/s], e.g. (2.0, 0.5, 6.0): speed limit until the first fit, raised by step with every fit, gone from end on
+    MPPI_CPP_RESIDUAL_SAVE_FILE = None  # e.g. "ExperimentRecordings/residual.pt": network and training data, written after every fit. An existing file is only overwritten if it is also the load file
+    MPPI_CPP_RESIDUAL_LOAD_FILE = None  # start from this file (same controller car model)
+    MPPI_CPP_RESIDUAL_LEARN = True  # False: only drive with the network of MPPI_CPP_RESIDUAL_LOAD_FILE, no recording, training or saving
     MOTOR_PID_IN_CAR_MODEL = False  # If True: control[1] is desired speed and PI is used. If False: control[1] is direct acceleration.
 
     TIMESTEP_CONTROL = 0.04    # Multiple of 0.01; how often to recalculate control input

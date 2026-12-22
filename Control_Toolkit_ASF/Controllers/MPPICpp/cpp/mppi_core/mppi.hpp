@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "cost.hpp"
+#include "residual.hpp"
 #include "rng.hpp"
 
 namespace mppi {
@@ -40,7 +41,19 @@ struct StepArgs {
     const float* last_plan;      // (horizon, NU), warm start
     const float* noise;          // optional (batch, horizon, NU), replaces the RNG (tests)
     uint64_t key;                // RNG key of this step
+    // cpu backend only
+    const ResidualNet* residual = nullptr;  // learned correction of the car model, null: none
+    const float* history = nullptr;         // (2, RES_NF) residual features of the two steps before state
+    float speed_limit = 1e9f;               // [m/s] costs SPEED_LIMIT_WEIGHT * (v_x - speed_limit)^2 per step above it
+    float uncertainty_weight = 0.f;         // cost per step and unit of uncertainty of the residual above 1
 };
+
+constexpr float SPEED_LIMIT_WEIGHT = 20.f;
+
+inline void init_window(const StepArgs& a, float* window) {
+    if (a.residual)
+        for (int i = 0; i < 2 * RES_NF; ++i) window[RES_NF + i] = a.history[i];
+}
 
 // Sampling noise of sample b at knot time t (scaled by noise_std)
 inline void knot_noise(int b, int t, const StepArgs& a, float n[NU]) {
@@ -56,6 +69,8 @@ inline float rollout_sample(int b, const StepArgs& a, float* q, float* rollout) 
     const int H = c.horizon, D = c.delay_steps;
     float s[NX];
     for (int i = 0; i < NX; ++i) s[i] = a.state[i];
+    float window[RES_NIN];
+    init_window(a, window);
     float u[NU], u_prev[NU] = {0.f, 0.f};
     float total = 0.f;
     const int L = c.noise_knot_spacing > 1 ? c.noise_knot_spacing : 1;
@@ -97,7 +112,11 @@ inline float rollout_sample(int b, const StepArgs& a, float* q, float* rollout) 
         q[t * NU] = u[0];
         q[t * NU + 1] = u[1];
 
-        car_step(s, u, a.car, c.dt, c.intermediate_steps, c.motor_pid);
+        float excess = 0.f;
+        residual_car_step(s, u, window, a.residual, a.car, c.dt, c.intermediate_steps, c.motor_pid,
+                          a.uncertainty_weight > 0.f ? &excess : nullptr);
+        total += a.uncertainty_weight * excess;
+        if (s[LINEAR_VEL_X] > a.speed_limit) total += SPEED_LIMIT_WEIGHT * sq(s[LINEAR_VEL_X] - a.speed_limit);
         total += stage_cost(s, u, a.waypoints, a.n_waypoints, a.weights, a.wall_map);
         if (t > 0) total += smoothness_cost(u, u_prev, a.weights);
         if (t == H - 1) total += terminal_cost(s, a.waypoints, a.n_waypoints, a.weights);
@@ -113,8 +132,10 @@ inline float rollout_sample(int b, const StepArgs& a, float* q, float* rollout) 
 inline void plan_trajectory(const StepArgs& a, const float* plan, float* trajectory) {
     float s[NX];
     for (int i = 0; i < NX; ++i) s[i] = a.state[i];
+    float window[RES_NIN];
+    init_window(a, window);
     for (int t = 0; t < a.config.horizon; ++t) {
-        car_step(s, plan + t * NU, a.car, a.config.dt, a.config.intermediate_steps, a.config.motor_pid);
+        residual_car_step(s, plan + t * NU, window, a.residual, a.car, a.config.dt, a.config.intermediate_steps, a.config.motor_pid);
         for (int i = 0; i < NX; ++i) trajectory[t * NX + i] = s[i];
     }
 }

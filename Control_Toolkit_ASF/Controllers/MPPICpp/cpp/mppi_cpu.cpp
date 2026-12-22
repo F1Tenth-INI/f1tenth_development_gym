@@ -155,6 +155,18 @@ MPPICpu::MPPICpu(int n_threads, const PlannerConfig& config, const CarParams& ca
 
 void MPPICpu::reset() { std::fill(last_plan_.begin(), last_plan_.end(), 0.f); }
 
+void MPPICpu::set_residual(std::shared_ptr<const ResidualNet> net) {
+    std::lock_guard<std::mutex> lock(residual_mutex_);
+    residual_ = std::move(net);
+}
+
+void MPPICpu::model_steps(int n, const float* states, const float* controls, float* out) const {
+    std::copy(states, states + size_t(n) * NX, out);
+    for (int i = 0; i < n; ++i)
+        car_step(out + size_t(i) * NX, controls + size_t(i) * NU, car_params_, config_.dt, config_.intermediate_steps,
+                 config_.motor_pid);
+}
+
 std::string MPPICpu::device_name() const { return "CPU (" + std::to_string(pool_.size()) + " threads)"; }
 
 void MPPICpu::plan(const float* state, const float* waypoints, int n_waypoints, const float* sent_controls,
@@ -176,6 +188,15 @@ void MPPICpu::plan(const float* state, const float* waypoints, int n_waypoints, 
     a.last_plan = last_plan_.data();
     a.noise = noise;
     a.key = step_key(config_.seed, step_counter_++);
+    std::shared_ptr<const ResidualNet> net;  // stays alive for this step
+    {
+        std::lock_guard<std::mutex> lock(residual_mutex_);
+        net = residual_;
+    }
+    a.residual = net.get();
+    a.history = history_;
+    a.speed_limit = speed_limit_;
+    a.uncertainty_weight = uncertainty_weight_;
 
     const int n_render = out_rollouts ? config_.n_render : 0;
     float* q_batch = q_batch_.data();

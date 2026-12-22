@@ -128,8 +128,64 @@ part of the horizon, linearly interpolated in between. 1 is the old white noise,
 | knots every 3 | 200 | 0.026 | 4 of 4 | 21.9 s |
 | white | 200 | ~0 (frozen) | no lap | - |
 
-Not ported: the residual car model (`MODEL_TYPE = 'residual'`, off by default) and the 4-substep rendering of the best
+Not ported: the JAX planner's offline-trained residual car model (`MODEL_TYPE = 'residual'`, off by default; for a residual learned while driving see below) and the 4-substep rendering of the best
 plan's trajectory (rpgd-cpp draws the 1-substep trajectory that the cost uses).
+
+## Learned residual (mppi-cpp, cpu backend)
+
+`MPPI_CPP_RESIDUAL = 'mlp'` learns the error of the controller's car model while driving and adds it to every step of
+every rollout: next state = car model + MLP(last 3 states and controls). Default None: plain mppi-cpp, bit-identical.
+
+```bash
+# simulated car with mu 0.61, controller that believes in 0.9
+python run.py --CONTROLLER mppi-cpp --MPPI_CPP_RESIDUAL mlp --FRICTION_FOR_CONTROLLER 0.9 --MAX_SIM_FREQUENCY 25 \
+    --MPPI_CPP_RESIDUAL_SPEED_RAMP "(2.0,0.5,6.0)" --MPPI_CPP_RESIDUAL_SAVE_FILE ExperimentRecordings/residual.pt
+```
+
+- Training runs in a background thread in real time, so the simulation must too (`MAX_SIM_FREQUENCY` 25). First fit
+  after 150 transitions (6 s), then every 100 new ones (4 s), on the last `MPPI_CPP_RESIDUAL_MEMORY` (20000, 13 min)
+  transitions. A fit is 5000 steps with decaying learning rate, 2 to 3 s on one core, and continues the last network.
+- `MPPI_CPP_RESIDUAL_SMOOTHING` (default True): the stored states are smoothed with the measurements before and after
+  them (extended Kalman filter forward, then backward; noise levels estimated from the data). Needed with state noise.
+- `MPPI_CPP_RESIDUAL_SPEED_RAMP` `(start, step, end)`: speed limit until the first fit, raised with every fit, gone from
+  `end` on. It counts fits, it does not check how good they are.
+- `MPPI_CPP_RESIDUAL_UNCERTAINTY_WEIGHT` (default 300, 0: off): rollouts pay `weight * (uncertainty - 1)` per step where
+  the uncertainty is above 1, so MPPI avoids what the network has hardly seen. The uncertainty is that of a Bayesian
+  linear regression on the network's last layer, `sqrt(phi^T (Phi^T Phi + I)^-1 phi)` with phi the last hidden layer,
+  scaled to 1 at the 90 % quantile of the training data. It measures missing data, not noise. The penalty fades in
+  between 2500 and 5000 transitions (100 to 200 s): before, nearly everything is unfamiliar and the car would not drive.
+- `MPPI_CPP_RESIDUAL_SAVE_FILE` / `_LOAD_FILE`: network and training data. Loading continues the training and is
+  refused for another controller car model.
+- The correction fades out between 1 and 0.5 m/s; slower driving is not used for training.
+
+RCA1, 80 s runs with resets, speed ramp, smoothing. Mismatch "grip": mu 0.9 instead of 0.61; "all": also the tire
+curves, inertia, mass and servo of the old `yokomo1` parameters. State noise: uniform +-0.05.
+
+| controller's car model | flying lap, no noise | noise | resets per minute, no noise | noise |
+|---|---|---|---|---|
+| exact | 20.4 s | 20.6 s | 0 | 0.3 |
+| grip, no residual | no lap | no lap | 9.8 | 10.1 |
+| grip + residual, 80 s after a restart from the file | 20.7 s | 22.4 s | 0.8 | 1.1 |
+| all, no residual | no lap | no lap | 9.8 | 12.0 |
+| all + residual, 80 s after a restart from the file | 25.0 s | 22.3 s | 0.8 | 0.8 |
+
+(These were measured with a shorter training: 2000 steps on the last 2000 transitions. 4 runs without residual, 2 with it: 1 to 3 flying laps per residual entry, so these are rough.) A control step takes
+5.5 ms instead of 2.7 ms with 2 threads.
+
+A much larger mismatch: `CONTROLLER_CAR_PARAMETER_FILE = 'mismatch_car_parameters.yml'` (friction, acceleration, braking
+and steering limits, motor power, servo speed, mass, inertia, tires; the simulated car stays `sim1`). RCA1, 3 runs each:
+
+| | flying lap median (best), no noise | noise | resets per minute, no noise | noise |
+|---|---|---|---|---|
+| no residual | no lap | no lap | 5 to 6 | 5 to 6 |
+| residual, no uncertainty penalty, after 200 to 400 s of driving | 21.3 s (20.3) | 23.2 s (21.4) | 2.0 | 2.4 |
+| ... after 600 to 800 s | 21.7 s (20.9) | 21.4 s (20.8) | 2.0 | 1.6 |
+| residual with uncertainty penalty, after 200 to 400 s | 20.8 s (20.2) | 21.9 s (20.9) | 0.6 | 2.0 |
+| ... after 600 to 800 s | 20.8 s (20.2) | 21.2 s (20.6) | 0.4 | 0.7 |
+
+Without the penalty, about half of the late crashes are in one corner, at the end of the fast straight: hard braking from
+high speed is under 1 % of the training data and predicted badly. With it, 1 of 37. During the first 200 s the car crashes
+about 3 times per minute either way. A control step with the penalty takes about 6.6 ms (2 threads).
 
 ## Layout
 
@@ -137,6 +193,7 @@ plan's trajectory (rpgd-cpp draws the 1-substep trajectory that the cost uses).
 |---|---|
 | `cpp/mppi_core/car_model.hpp` | Car model, port of `dynamic_model_pacejka_jax` (`ODE:pacejka`) |
 | `cpp/mppi_core/cost.hpp` | Stage, terminal and smoothness costs, wall map, port of `shared_cost_jax.py` |
+| `cpp/mppi_core/residual.hpp` | Learned residual: the MLP and the corrected car step |
 | `cpp/mppi_core/rng.hpp` | Counter-based RNG (Philox): every sample draws its own noise, no shared state |
 | `cpp/mppi_core/mppi.hpp` | One sample's rollout and cost, and the plan's trajectory: shared by both backends |
 | `cpp/mppi_core/ad.hpp` | Reverse-mode automatic differentiation (tape) for the templated car model and cost |
@@ -146,6 +203,8 @@ plan's trajectory (rpgd-cpp draws the 1-substep trajectory that the cost uses).
 | `cpp/rpgd_cpu.cpp` | rpgd-cpp: plans on the thread pool (cpu module only) |
 | `cpp/bindings.cpp` | Python module (nanobind), compiled once per backend |
 | `mppi_cpp_planner.py` | The mppi-cpp controller used by `planner_factory.py` |
+| `residual_learner.py` | Learned residual: training data, MLP, trainer thread, file |
+| `residual_smoother.py` | Smooths the noisy training states |
 | `rpgd_cpp_planner.py` | The rpgd-cpp controller |
 
 `mppi_core` is plain C++ templated on the scalar type: `float` for MPPI, `Var` (ad.hpp) for RPGD gradients.

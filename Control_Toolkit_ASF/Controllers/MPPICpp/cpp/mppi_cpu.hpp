@@ -2,10 +2,12 @@
 // The samples are split over a persistent thread pool, each sample runs mppi::rollout_sample.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <condition_variable>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -71,6 +73,15 @@ public:
 
     void reset();  // forget the warm start
     void set_weights(const CostWeights& weights) { weights_ = weights; }
+    // Learned correction of the car model for the following plans (null: none). May be called from another thread
+    // while plan() runs, which then finishes with the net it started with.
+    void set_residual(std::shared_ptr<const ResidualNet> net);
+    // (2, RES_NF): residual features of the two steps before the state of the next plan()
+    void set_history(const float* features) { std::copy(features, features + 2 * RES_NF, history_); }
+    void set_speed_limit(float v) { speed_limit_ = v; }
+    void set_uncertainty_weight(float w) { uncertainty_weight_ = w; }  // see StepArgs
+    // One control step of the car model alone (no residual) for n states (n, NX) and controls (n, NU)
+    void model_steps(int n, const float* states, const float* controls, float* out) const;
     std::string device_name() const;
     const PlannerConfig& config() const { return config_; }
 
@@ -82,6 +93,11 @@ private:
     WallMap wall_map_{};
     std::vector<float> last_plan_, q_batch_, costs_, weights_buf_;
     uint64_t step_counter_ = 0;
+    std::mutex residual_mutex_;
+    std::shared_ptr<const ResidualNet> residual_;
+    float history_[2 * RES_NF] = {};
+    float speed_limit_ = 1e9f;
+    float uncertainty_weight_ = 0.f;
     ThreadPool pool_;
 };
 

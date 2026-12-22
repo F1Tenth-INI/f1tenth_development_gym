@@ -14,6 +14,7 @@ Settings (utilities/Settings.py, also on the command line, e.g. --MPPI_CPP_BACKE
   MPPI_CPP_AUTO_BUILD: compile the module on start if it is missing or older than the C++ sources (default True)
   MPPI_CPP_HIGH_PRIORITY: cpu backend, raise the planner threads' priority (macOS QoS user-interactive; Linux nice
                     -10 with root / CAP_SYS_NICE). Fewer timing spikes when other processes load the CPU
+  MPPI_CPP_RESIDUAL*: learn the error of the car model while driving (cpu backend), see residual_learner.py
 """
 import os
 
@@ -100,7 +101,13 @@ class MPPICppPlanner(template_planner):
     def __init__(self, backend=None, device=None, n_threads=None, noise_knot_spacing=None):
         """noise_knot_spacing: smooth sampling noise, independent values every that many steps, linearly
         interpolated in between. 1: independent noise at every step (white, as mppi-lite-jax). None: default."""
-        self.backend, module = load_backend(backend if backend is not None else getattr(Settings, 'MPPI_CPP_BACKEND', None))
+        backend = backend if backend is not None else getattr(Settings, 'MPPI_CPP_BACKEND', None)
+        residual = getattr(Settings, 'MPPI_CPP_RESIDUAL', None)
+        if residual not in (None, 'mlp'):
+            raise ValueError(f"MPPI_CPP_RESIDUAL must be None or 'mlp', got {residual!r}")
+        if residual and backend == 'sycl':
+            raise ValueError('MPPI_CPP_RESIDUAL needs the cpu backend (MPPI_CPP_BACKEND)')
+        self.backend, module = load_backend('cpu' if residual else backend)
         super().__init__()
 
         self.simulation_index = 0
@@ -161,6 +168,18 @@ class MPPICppPlanner(template_planner):
         self._costs = np.zeros(self.batch_size, dtype=np.float32)
         self._rollouts = np.zeros((self.n_render, self.horizon, 10), dtype=np.float32)
 
+        # Learned residual of the car model (residual_learner.py)
+        self.learner = None
+        self.speed_limit = None
+        self.applied = []  # residual features [r, v_x, v_y, steering angle, controls] of the last 2 control steps
+        if residual:
+            from Control_Toolkit_ASF.Controllers.MPPICpp.residual_learner import ResidualLearner
+            self.learner = ResidualLearner(
+                publish=lambda arrays: self.mppi.set_residual(**arrays), model_steps=self.model_steps,
+                nominal=[*car_params, self.dt, self.intermediate_steps, self.delay_steps, Settings.MOTOR_PID_IN_CAR_MODEL],
+                smoothing=Settings.MPPI_CPP_RESIDUAL_SMOOTHING, memory=Settings.MPPI_CPP_RESIDUAL_MEMORY, save_file=Settings.MPPI_CPP_RESIDUAL_SAVE_FILE,
+                load_file=Settings.MPPI_CPP_RESIDUAL_LOAD_FILE, learn=Settings.MPPI_CPP_RESIDUAL_LEARN)
+
     def _weights_array(self):
         return np.array([self.cost_weights[k] for k in COST_WEIGHT_NAMES], dtype=np.float32)
 
@@ -172,6 +191,34 @@ class MPPICppPlanner(template_planner):
         super().reset()
         self.mppi.reset()
         self.sent_controls = np.zeros((self.delay_steps, 2), dtype=np.float32)
+        self.applied = []
+        if self.learner is not None:
+            self.learner.reset()
+
+    def model_steps(self, states, controls):
+        """One control step of the car model alone, without the residual: states (n, 10), controls (n, 2)"""
+        states = np.ascontiguousarray(states, dtype=np.float32)
+        out = np.zeros_like(states)
+        self.mppi.model_steps(states, np.ascontiguousarray(controls, dtype=np.float32), out)
+        return out
+
+    def _prepare_residual(self, state):
+        """Before plan(): the two steps before this state, and the speed limit of MPPI_CPP_RESIDUAL_SPEED_RAMP and
+        the uncertainty penalty. That one fades in between 2500 and 5000 transitions: with less data nearly everything is
+        unfamiliar, standing still is the cheapest plan and the car never collects more."""
+        now = np.r_[state[[0, 1, 2, 9]], 0.0, 0.0].astype(np.float32)
+        history = ([now, now] + self.applied)[-2:]
+        self.mppi.set_history(np.ascontiguousarray(history, dtype=np.float32))
+        fade_in = np.clip(len(self.learner.X) / 2500 - 1, 0, 1)
+        self.mppi.set_uncertainty_weight(float(fade_in * Settings.MPPI_CPP_RESIDUAL_UNCERTAINTY_WEIGHT))
+        if Settings.MPPI_CPP_RESIDUAL_SPEED_RAMP is not None:
+            start, step, end = Settings.MPPI_CPP_RESIDUAL_SPEED_RAMP
+            limit = start + step * self.learner.fits
+            limit = float(limit) if limit < end else 1e9
+            if limit != self.speed_limit:
+                self.speed_limit = limit
+                self.mppi.set_speed_limit(limit)
+                print('[residual] speed limit ' + ('off' if limit == 1e9 else f'{limit:.1f} m/s'), flush=True)
 
     def plan(self, state, waypoints, noise=None):
         """One MPPI step. noise: optional (batch, horizon, 2) instead of the internal RNG (tests)."""
@@ -184,7 +231,13 @@ class MPPICppPlanner(template_planner):
 
     def process_observation(self, controller_observation):
         state = self.get_car_state(controller_observation)
+        if self.learner is not None:
+            self._prepare_residual(state)
         Q_sequence = self.plan(state, controller_observation["next_waypoints"])
+        if self.learner is not None:
+            # Q_sequence[0] is applied until the next step: with a delay, the oldest control in the delay buffer
+            self.applied = [*self.applied, np.r_[state[[0, 1, 2, 9]], Q_sequence[0]]][-2:]
+            self.learner.observe(state, Q_sequence[0])
 
         self.rollout_trajectories = self._rollouts.copy()
         self.trajectory_costs = self._costs.copy()
