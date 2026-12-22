@@ -74,8 +74,8 @@ class Settings():
     # Oponents
     NUMBER_OF_OPPONENTS = 0
     # YAML in utilities/car_files for opponent physics, size, and collision.
-    # None uses ENV_CAR_PARAMETER_FILE.
-    OPPONENT_CAR_PARAMETER_FILE = None
+    # None uses ENV_CAR_PARAMETER_FILE. sim1_slow: sim1 with less drive acceleration and top speed (~0.3 s/lap slower on RCA2).
+    OPPONENT_CAR_PARAMETER_FILE = 'sim1_slow_car_parameters.yml'
 
     OPPONENTS_CONTROLLER = 'pp'
     OPPONENTS_VEL_FACTOR = 0.6

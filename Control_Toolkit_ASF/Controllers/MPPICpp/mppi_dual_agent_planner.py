@@ -76,7 +76,7 @@ def _merged(defaults, overrides, what):
 class DualAgentSolver:
     """The joint MPPI, shared by the ego's and the opponent's planner (one solve per control step)."""
 
-    def __init__(self, n_threads=None, noise_knot_spacing=None, batch_size=1024, weighting=None):
+    def __init__(self, n_threads=None, noise_knot_spacing=None, batch_size=2048, weighting=None):
         _, module = load_backend('cpu')
         if not hasattr(module, 'DualPlanner'):
             raise ImportError('mppi-dual-agent: the cpu module has no DualPlanner, rebuild it '
