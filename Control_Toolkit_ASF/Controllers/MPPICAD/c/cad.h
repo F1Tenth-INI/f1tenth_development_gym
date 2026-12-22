@@ -5,7 +5,9 @@
  *   x   = [r, v_x, v_y, delta, steer, accel] of the states t-2, t-1, t (oldest first), commands = the ones applied
  *         during those steps;  xn = (x - xm) / xs
  *   q   = W2 relu(W1 xn + b1) + b2                                   (encoder, 18 -> hidden -> dim)
- *   k_m = exp(-||q - K_m|| / T),  w_m = k_m / dens_m,  mu = sum_m w_m V_m / max(sum_m w_m, 1e-12)
+ *   k_m = exp(-||q - K_m|| / T),  w_m = k_m / dens_m,
+ *   mu = sum_m w_m (V_m - c) / max(sum_m w_m, 1e-12) + c,  c = plain mean of the stored V  (networks.LLD:
+ *   _key_weights + _shared_neighbor_gaussian; with no weight at all mu = c)
  *   correction = mu * ys + ym:  [yaw rate, v_x, heading, body-frame dx, dy] added after the Pacejka step.
  * K (memory keys, the encoded stored transitions), V (their normalized residuals) and dens (kernel mass of each key
  * over the memory) are computed by the trainer and published here; queries are evaluated for LANES rollouts at once.
@@ -34,6 +36,7 @@ typedef struct {
     float *K;       /* (M, d) */
     float *V;       /* (M, 5) normalized residuals */
     float *dens;    /* (M,) */
+    float vshift[CAD_NOUT];   /* plain mean of V (computed at publish) */
 } CadModel;
 
 typedef struct {
@@ -99,7 +102,8 @@ VI void cad_predict_lanes(const CadModel *m, float X[CAD_NIN][LANES], float C[CA
     const float invT = 1.0f / m->T;
     for (int mm = 0; mm < m->M; mm++) {
         const float *k = m->K + (size_t)mm * CAD_D;
-        const float v0 = m->V[mm * 5], v1 = m->V[mm * 5 + 1], v2 = m->V[mm * 5 + 2], v3 = m->V[mm * 5 + 3], v4 = m->V[mm * 5 + 4];
+        const float v0 = m->V[mm * 5] - m->vshift[0], v1 = m->V[mm * 5 + 1] - m->vshift[1], v2 = m->V[mm * 5 + 2] - m->vshift[2],
+                    v3 = m->V[mm * 5 + 3] - m->vshift[3], v4 = m->V[mm * 5 + 4] - m->vshift[4];
         const float dn = m->dens[mm];
         float d2[LANES];
 #pragma omp simd
@@ -122,7 +126,7 @@ VI void cad_predict_lanes(const CadModel *m, float X[CAD_NIN][LANES], float C[CA
 #pragma omp simd
     for (int l = 0; l < LANES; l++) {
         float den = sw[l] > 1.0e-12f ? sw[l] : 1.0e-12f;
-        for (int o = 0; o < CAD_NOUT; o++) C[o][l] = (sv[o][l] / den) * m->ys[o] + m->ym[o];
+        for (int o = 0; o < CAD_NOUT; o++) C[o][l] = (sv[o][l] / den + m->vshift[o]) * m->ys[o] + m->ym[o];
     }
 }
 

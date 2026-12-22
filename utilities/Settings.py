@@ -250,7 +250,7 @@ class Settings():
     MPPI_CAD_REFIT_EVERY = 100        # new transitions between fits (4 s)
     MPPI_CAD_TRAIN_SET = 800          # the encoder is fitted on the most recent this many transitions (fit cost ~ n^2: 800 -> ~10 ms per step on 2 desktop threads); the memory holds all
     MPPI_CAD_STEPS = 2000             # max gradient steps per fit (warm start, early stopping on 20 % held-out transitions)
-    MPPI_CAD_PATIENCE = 20            # validation checks (every 50 steps) without improvement before a fit stops
+    MPPI_CAD_PATIENCE = 5             # validation checks (every 100 steps) without improvement before a fit stops
     MPPI_CAD_TRAIN_THREADS = 2        # torch threads of the trainer
     MPPI_CAD_DEVICE = "cpu"           # trainer device: cpu | cuda
     MPPI_CAD_MIN_SPEED = 0.5          # transitions slower than this [m/s] are not stored

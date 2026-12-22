@@ -377,6 +377,11 @@ int mppi_cad_publish(Mppi *c, const int *ints, float T, const float *W1, const f
     memcpy(m->xm, xm, CAD_NIN * 4); memcpy(m->xs, xs, CAD_NIN * 4);
     memcpy(m->ym, ym, CAD_NOUT * 4); memcpy(m->ys, ys, CAD_NOUT * 4);
     memcpy(m->K, K, (size_t)M * d * 4); memcpy(m->V, V, (size_t)M * CAD_NOUT * 4); memcpy(m->dens, dens, (size_t)M * 4);
+    for (int o = 0; o < CAD_NOUT; o++) {           /* plain mean of the tokens (networks: shift = tokens.mean(0)) */
+        float acc = 0.0f;
+        for (int i = 0; i < M; i++) acc += V[(size_t)i * CAD_NOUT + o];
+        m->vshift[o] = M > 0 ? acc / (float)M : 0.0f;
+    }
     c->cad.pending = 1;
     pthread_mutex_unlock(&c->cad.lock);
     return 0;

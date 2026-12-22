@@ -80,7 +80,7 @@ def main():
         lib.mppi_model_step(c, ptr(S[i - 1]), ptr(np.ascontiguousarray(U[i - 1])), ptr(pred))
         X.append(feature_row(S[i - 3:i], U[i - 3:i])); Y.append(residual_target(S[i], pred, float(S[i - 1][3]))); T.append(i)
     X, Y, T = np.array(X), np.array(Y), np.array(T)
-    m = CADModel().fit(X, Y, T, steps=2000, patience=20)
+    m = CADModel().fit(X, Y, T, steps=2000, patience=5)
     lib.mppi_cad_init(c, 2000)
     lib.mppi_cad_enable(c, 1)
     cp._publish(m.export())
