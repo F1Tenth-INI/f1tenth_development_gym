@@ -55,7 +55,7 @@ class RemoteTrainer:
     def __init__(self, publish, host, port, memory=1000, min_transitions=150, refit_every=100, steps=2000,
                  patience=20, train_set=None, batch=25):
         self.publish, self.addr, self.batch = publish, (host, int(port)), batch
-        self.hello = dict(type="hello", memory=int(memory), train_set=int(train_set or memory),
+        self.hello = dict(type="hello", memory=int(memory), train_set=int(train_set or 10 ** 9),
                           min_transitions=int(min_transitions), refit_every=int(refit_every), steps=int(steps),
                           patience=int(patience))
         self.q = queue.Queue(maxsize=100000)

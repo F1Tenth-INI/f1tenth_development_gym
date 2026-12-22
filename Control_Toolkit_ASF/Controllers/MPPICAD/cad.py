@@ -29,6 +29,46 @@ class Norm:
         self.ym, self.ys = Y.mean(0), Y.std(0) + 1e-8
 
 
+# HWM_MEMORY_BANK_SIZE with densest-key eviction (memory_manager._bank_offer), same as lldcad.build_bank
+@torch.no_grad()
+def build_bank(K, t, size=3000, S=3, temp=0.1):
+    """memory_manager._bank_offer: the keys (embeddings K, rows t) are offered in time order; while the bank is not
+    full every key enters, afterwards a key enters only if its n_in = 1 + kernel sum to the bank (keys sharing a row,
+    |dt| <= S, not counted) is below the largest bank density, and replaces that densest key. Returns the indices of
+    the kept keys. (The gym re-embeds the kept keys after encoder updates; here the bank is built with the given
+    embedding in one pass.) The offer loop runs in numpy float32 on the CPU (a GPU loop is sync-bound)."""
+    N = len(K)
+    if N <= size:
+        return torch.arange(N, device=K.device)
+    order = torch.argsort(t)
+    Kc = K[order].float().cpu().numpy()
+    tc = t[order].cpu().numpy().astype(np.int64)
+    rows = np.arange(size)
+    kb = Kc[:size].copy()
+    tb = tc[:size].copy()
+    d = np.sqrt(((kb[:, None, :] - kb[None, :, :]) ** 2).sum(-1, dtype=np.float32))
+    kk = np.exp(-d / np.float32(temp)).astype(np.float32)
+    kk[np.abs(tb[:, None] - tb[None, :]) <= S] = 0.0
+    dens = (1.0 + kk.sum(1, dtype=np.float32)).astype(np.float32)
+    it = np.float32(1.0 / temp)
+    for i in range(size, N):
+        kern = np.exp(-np.sqrt(((kb - Kc[i]) ** 2).sum(1, dtype=np.float32)) * it).astype(np.float32)
+        kern[np.abs(tb - tc[i]) <= S] = 0.0
+        slot = int(np.argmax(dens))
+        n_in = 1.0 + float(kern.sum(dtype=np.float32))
+        if not n_in < float(dens[slot]):
+            continue
+        gone = np.exp(-np.sqrt(((kb - kb[slot]) ** 2).sum(1, dtype=np.float32)) * it).astype(np.float32)
+        gone[np.abs(tb - tb[slot]) <= S] = 0.0
+        gone[slot] = 0.0
+        dens -= gone
+        kern[slot] = 0.0
+        dens += kern
+        dens[slot] = 1.0 + float(kern.sum(dtype=np.float32))
+        rows[slot], kb[slot], tb[slot] = i, Kc[i], tc[i]
+    return order[torch.as_tensor(rows, device=K.device)]
+
+
 class _Ops(torch.nn.Module):
     """networks.LLD's own methods (key weights, neighbour Gaussian, Cholesky, memory logits), bound to an object
     that carries only what they read."""
@@ -54,10 +94,10 @@ class CADModel:
     Live additions: warm start from the previous fit, early stopping on the NLL of 20 % held-out queries."""
 
     def __init__(self, dim=20, hidden=32, temp=0.1, S=3, margin=25, lr=3e-4, batch=32, clip=1.0, min_dof=5.0,
-                 student_t=True, eval_every=100, seed=0, device="cpu"):
+                 student_t=True, eval_every=250, seed=0, device="cpu", bank=3000):
         self.d, self.h, self.T, self.S, self.margin = dim, hidden, temp, S, margin
         self.lr, self.batch, self.clip, self.min_dof, self.student_t = lr, batch, clip, min_dof, student_t
-        self.eval_every, self.seed = eval_every, seed
+        self.eval_every, self.seed, self.bank = eval_every, seed, bank
         self.dev = torch.device(device)
         self.enc = None
 
@@ -102,15 +142,17 @@ class CADModel:
         nv = max(int(0.2 * len(Xa)), 4)
         va, fi = perm[:nv], perm[nv:]
         Xm, Vm, tm = Xa[fi], Va[fi], ta[fi]
-        vvalid = self._valid(ta[va], tm)
         opt = torch.optim.Adam(self.enc.parameters(), lr=self.lr)
         gen = torch.Generator(device=self.dev).manual_seed(self.seed)
         best, best_sd, bad, it = float("inf"), {k: x.clone() for k, x in self.enc.state_dict().items()}, 0, 0
         for it in range(steps + 1):
             if it % self.eval_every == 0:
                 with torch.no_grad():
-                    K = self.enc(Xm)
-                    v = float(-self._dist(self.enc(Xa[va]), K, Vm, self._density(K, tm), vvalid).log_prob(Va[va]).mean())
+                    # queries: all fit rows (HWM_LLD_TRAIN_ON_ALL_ROWS); keys: the bank, rebuilt here
+                    bk = build_bank(self.enc(Xm), tm, self.bank, self.S, self.T)
+                    Xk, Vk, tk = Xm[bk], Vm[bk], tm[bk]
+                    K = self.enc(Xk)
+                    v = float(-self._dist(self.enc(Xa[va]), K, Vk, self._density(K, tk), self._valid(ta[va], tk)).log_prob(Va[va]).mean())
                 if v < best - 1e-4:
                     best, best_sd, bad = v, {k: x.clone() for k, x in self.enc.state_dict().items()}, 0
                 else:
@@ -122,8 +164,8 @@ class CADModel:
             if it == steps:
                 break
             b = torch.randint(len(Xm), (self.batch,), generator=gen, device=self.dev)
-            K = self.enc(Xm)
-            loss = -self._dist(self.enc(Xm[b]), K, Vm, self._density(K, tm), self._valid(tm[b], tm)).log_prob(Vm[b]).mean()
+            K = self.enc(Xk)
+            loss = -self._dist(self.enc(Xm[b]), K, Vk, self._density(K, tk), self._valid(tm[b], tk)).log_prob(Vm[b]).mean()
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(self.enc.parameters(), self.clip)
@@ -135,10 +177,13 @@ class CADModel:
 
     @torch.no_grad()
     def set_memory(self, X, Y, t_index):
-        """memory = these transitions (encoded with the current encoder and normalization)"""
-        self.V = self._t((Y - self.n.ym) / self.n.ys)
-        self.K = self.enc(self._t((X - self.n.xm) / self.n.xs))
-        self.dens = self._density(self.K, torch.as_tensor(np.asarray(t_index), device=self.dev))
+        """memory = the key bank (size self.bank, densest-key eviction) of these transitions, current encoder"""
+        t = torch.as_tensor(np.asarray(t_index), device=self.dev)
+        Ka = self.enc(self._t((X - self.n.xm) / self.n.xs))
+        bk = build_bank(Ka, t, self.bank, self.S, self.T)
+        self.V = self._t((Y - self.n.ym) / self.n.ys)[bk]
+        self.K = Ka[bk]
+        self.dens = self._density(self.K, t[bk])
 
     @torch.no_grad()
     def predict(self, X):
@@ -177,9 +222,10 @@ class LiveTrainer:
     def __init__(self, publish, memory=1000, min_transitions=150, refit_every=100, steps=2000, patience=20,
                  threads=2, device="cpu", train_set=800, **model_kw):
         self.publish, self.memory, self.min_n, self.every = publish, memory, min_transitions, refit_every
-        self.train_set = train_set        # the encoder is fitted on the most recent train_set transitions (cost ~ n^2)
+        self.train_set = train_set or 10 ** 9   # queries of a fit: the most recent train_set transitions (None: all)
+        self.max_store = 20000                  # transitions kept (offered to the bank in time order at every fit)
         self.steps, self.patience = steps, patience
-        self.model = CADModel(device=device, **model_kw)
+        self.model = CADModel(device=device, bank=memory, **model_kw)
         self.X, self.Y, self.T = [], [], []
         self.lock = threading.Lock()
         self.new = 0
@@ -202,7 +248,7 @@ class LiveTrainer:
             with self.lock:
                 ready = len(self.X) >= self.min_n and (self.fits == 0 or self.new >= self.every)
                 if ready:
-                    X = np.array(self.X[-self.memory:]); Y = np.array(self.Y[-self.memory:]); T = np.array(self.T[-self.memory:])
+                    X = np.array(self.X[-self.max_store:]); Y = np.array(self.Y[-self.max_store:]); T = np.array(self.T[-self.max_store:])
                     self.new = 0
             if not ready:
                 time.sleep(0.05)
@@ -210,7 +256,7 @@ class LiveTrainer:
             t0 = time.time()
             n = self.train_set
             self.model.fit(X[-n:], Y[-n:], T[-n:], steps=self.steps, patience=self.patience, stop=lambda: self._stop)
-            self.model.set_memory(X, Y, T)                 # the rollouts retrieve from all stored transitions
+            self.model.set_memory(X, Y, T)                 # the rollouts retrieve from the bank of all stored transitions
             self.last = dict(n=len(X), fitted_on=min(len(X), n), val_nll=round(self.model.best_val, 3),
                              steps=self.model.steps_run, secs=round(time.time() - t0, 1))
             self.publish(self.model.export())

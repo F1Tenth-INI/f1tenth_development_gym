@@ -241,16 +241,16 @@ class Settings():
     MPPI_CAD_ENABLED = True           # False: the C MPPI over Pacejka alone (= mppi-lite-jax)
     MPPI_CAD_MEMORY = "auto"          # stored transitions (most recent) the rollouts retrieve from; cost ~ rollouts x horizon x memory. auto: the largest that keeps a control step within MPPI_CAD_STEP_BUDGET_MS on this machine (timed at start)
     MPPI_CAD_STEP_BUDGET_MS = 20.0    # auto memory: time budget of one control step (half of the 40 ms period; the rest is margin)
-    MPPI_CAD_MAX_MEMORY = 2000        # upper bound (the trainer's cost grows with memory^2)
+    MPPI_CAD_MAX_MEMORY = 3000        # upper bound = HWM_MEMORY_BANK_SIZE (the memory is a key bank with densest-key eviction)
     MPPI_CAD_TRAINER = "local"        # local: fitted on this machine in a background thread | server: fitted on a training server (MPPICAD/remote.py), models streamed back
     MPPI_CAD_SERVER_HOST = "127.0.0.1"  # training server (start it there: python -m Control_Toolkit_ASF.Controllers.MPPICAD.remote --device cuda)
     MPPI_CAD_SERVER_PORT = 5077
     MPPI_CAD_SERVER_TRAIN_SET = None  # server: transitions the encoder is fitted on; None: the whole memory
     MPPI_CAD_MIN_TRANSITIONS = 150    # first fit after this many transitions (6 s of driving)
     MPPI_CAD_REFIT_EVERY = 100        # new transitions between fits (4 s)
-    MPPI_CAD_TRAIN_SET = 800          # the encoder is fitted on the most recent this many transitions (fit cost ~ n^2: 800 -> ~10 ms per step on 2 desktop threads); the memory holds all
+    MPPI_CAD_TRAIN_SET = None         # queries of a fit: the most recent this many transitions; None: all (HWM_LLD_TRAIN_ON_ALL_ROWS). Keys: the bank (MPPI_CAD_MEMORY transitions, densest-key eviction as HWM_MEMORY_BANK_SIZE)
     MPPI_CAD_STEPS = 2000             # max gradient steps per fit (warm start, early stopping on 20 % held-out transitions)
-    MPPI_CAD_PATIENCE = 5             # validation checks (every 100 steps) without improvement before a fit stops
+    MPPI_CAD_PATIENCE = 3             # validation checks (every 250 steps) without improvement before a fit stops
     MPPI_CAD_TRAIN_THREADS = 2        # torch threads of the trainer
     MPPI_CAD_DEVICE = "cpu"           # trainer device: cpu | cuda
     MPPI_CAD_MIN_SPEED = 0.5          # transitions slower than this [m/s] are not stored

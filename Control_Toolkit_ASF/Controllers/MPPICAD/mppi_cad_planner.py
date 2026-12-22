@@ -127,7 +127,7 @@ class MPPICADPlanner(template_planner):
             if Settings.MPPI_CAD_TRAINER == "server":      # fitted on the training server, models streamed back
                 from Control_Toolkit_ASF.Controllers.MPPICAD.remote import RemoteTrainer
                 self.trainer = RemoteTrainer(self._publish, Settings.MPPI_CAD_SERVER_HOST, Settings.MPPI_CAD_SERVER_PORT,
-                                             train_set=Settings.MPPI_CAD_SERVER_TRAIN_SET or self.cad_memory, **kw)
+                                             train_set=Settings.MPPI_CAD_SERVER_TRAIN_SET, **kw)
             else:                                          # fitted here, in a background thread
                 self.trainer = LiveTrainer(self._publish, threads=Settings.MPPI_CAD_TRAIN_THREADS,
                                            device=Settings.MPPI_CAD_DEVICE, train_set=Settings.MPPI_CAD_TRAIN_SET, **kw)
