@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/star.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "star",
+ "source": "claude",
+ "name": "claude_star",
+ "descriptors": {
+  "length": 76.37377962664696,
+  "width_median": 1.54,
+  "width_min": 1.505,
+  "width_p10": 1.505,
+  "width_max": 1.6099999999999999,
+  "width_cv": 0.013731332534251878,
+  "L_over_W": 49.5933633939266,
+  "hairpin_frac": 0.17801047120418848,
+  "corner_frac": 0.3507853403141361,
+  "n_corners": 10,
+  "longest_straight_frac": 0.05890052356020943,
+  "turning": 2.8283507470410396,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.01868158019990479,
+  "aspect": 1.000670172135902,
+  "min_radius_over_W": 0.5901640635669747
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5477200150489807,
+   "max_dev": 0.06871524947160146,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

@@ -1,0 +1,41 @@
+{
+ "params": {
+  "kind": "kidney",
+  "ratio": 13.115882614435074
+ },
+ "source": "compact",
+ "name": "compact_0001",
+ "descriptors": {
+  "length": 25.255867264016352,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.065,
+  "width_max": 5.845,
+  "width_cv": 0.21991657318143965,
+  "L_over_W": 12.026603459055405,
+  "hairpin_frac": 0.3241106719367589,
+  "corner_frac": 0.9841897233201581,
+  "n_corners": 2,
+  "longest_straight_frac": 0.003952569169960475,
+  "turning": 1.5628125882458765,
+  "polar_multi": 0.008333333333333333,
+  "open_frac": 0.015810276679841896,
+  "asym": 0.05230566534914362,
+  "aspect": 1.6432945617787968,
+  "min_radius_over_W": 0.4288821969284706
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8008649945259094,
+   "max_dev": 0.08551178618722327,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 1652828561,
+ "obstacles": []
+}

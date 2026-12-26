@@ -1,0 +1,13 @@
+image: real_RCA1.png
+resolution: 0.05
+origin:
+- -24.550383
+- -5.636574
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - -0.3002537675632689
+  - 0.08976582612653408
+  - -0.2843599125716923

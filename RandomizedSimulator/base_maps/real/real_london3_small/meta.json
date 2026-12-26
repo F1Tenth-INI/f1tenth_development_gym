@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "utilities/maps/icra2023",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "london3_small",
+ "source": "real",
+ "name": "real_london3_small",
+ "descriptors": {
+  "length": 50.81745802932471,
+  "width_median": 1.907500028423965,
+  "width_min": 1.4350000213831664,
+  "width_p10": 1.5400000229477881,
+  "width_max": 4.725000070407987,
+  "width_cv": 0.2326976603097305,
+  "L_over_W": 26.640868818917742,
+  "hairpin_frac": 0.27165354330708663,
+  "corner_frac": 0.6988188976377953,
+  "n_corners": 9,
+  "longest_straight_frac": 0.07086614173228346,
+  "turning": 2.931004156374184,
+  "polar_multi": 0.09166666666666666,
+  "open_frac": 0.007874015748031496,
+  "asym": 0.0527703532471285,
+  "aspect": 3.641257524787984,
+  "min_radius_over_W": 0.3922484372826949
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5189300179481506,
+   "max_dev": 0.09277748887283359,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

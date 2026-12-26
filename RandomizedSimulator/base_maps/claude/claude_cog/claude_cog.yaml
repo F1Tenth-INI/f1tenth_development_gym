@@ -1,0 +1,13 @@
+image: claude_cog.png
+resolution: 0.05
+origin:
+- 0.0
+- 0.0
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 15.19694930048593
+  - 25.590207888189326
+  - 2.9774966855117326

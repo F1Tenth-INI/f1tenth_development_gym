@@ -1,0 +1,40 @@
+{
+ "params": {
+  "ratio": 54.77075151310306
+ },
+ "source": "circuit",
+ "name": "circuit_Austin_000",
+ "descriptors": {
+  "length": 166.5204219019785,
+  "width_median": 2.1,
+  "width_min": 1.8199999999999998,
+  "width_p10": 1.9249999999999998,
+  "width_max": 11.935000000000002,
+  "width_cv": 0.626310033364827,
+  "L_over_W": 79.29543900094214,
+  "hairpin_frac": 0.0918918918918919,
+  "corner_frac": 0.4678678678678679,
+  "n_corners": 17,
+  "longest_straight_frac": 0.18618618618618618,
+  "turning": 4.786657454258562,
+  "polar_multi": 0.21944444444444444,
+  "open_frac": 0.09009009009009009,
+  "asym": 0.20301301301301303,
+  "aspect": 3.144656781917667,
+  "min_radius_over_W": 0.3562187062610527
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.7324000000953674,
+   "max_dev": 0.07950846408810304,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "orig": "Austin",
+ "obstacles": []
+}

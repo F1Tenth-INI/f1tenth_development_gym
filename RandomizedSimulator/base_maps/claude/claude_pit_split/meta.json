@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/pit_split.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "pit_split",
+ "source": "claude",
+ "name": "claude_pit_split",
+ "descriptors": {
+  "length": 114.5638271363044,
+  "width_median": 1.82,
+  "width_min": 1.7850000000000001,
+  "width_p10": 1.82,
+  "width_max": 5.705,
+  "width_cv": 0.34764641435701327,
+  "L_over_W": 62.94715776720022,
+  "hairpin_frac": 0.02617801047120419,
+  "corner_frac": 0.29668411867364747,
+  "n_corners": 8,
+  "longest_straight_frac": 0.3019197207678883,
+  "turning": 1.6568579888549508,
+  "polar_multi": 0.011111111111111112,
+  "open_frac": 0.04537521815008726,
+  "asym": 0.043378305812860785,
+  "aspect": 2.193779929775421,
+  "min_radius_over_W": 0.4403763209435001
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.7162500023841858,
+   "max_dev": 0.13504446341733994,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

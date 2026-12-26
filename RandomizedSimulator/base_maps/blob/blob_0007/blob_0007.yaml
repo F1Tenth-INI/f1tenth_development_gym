@@ -1,0 +1,13 @@
+image: blob_0007.png
+resolution: 0.05
+origin:
+- -36.36739374866313
+- -19.744745953415606
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 23.35637984185406
+  - -2.00656248593243
+  - 1.672467375197264

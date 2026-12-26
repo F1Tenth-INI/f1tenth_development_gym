@@ -1,0 +1,121 @@
+# How the car's state estimate differs from the true state (vehicle_model/observation.py) and the noise of the lidar scan
+# (vehicle_model/lidar.py). Configuration of the thesis.
+#
+# Every group is switched on per episode with probability p (off = that part is exact) and then draws its own parameters: [lo, hi] uniform,
+# keys listed under `log` log-uniform. More or less noise: widen or narrow the ranges, or change p.
+#
+# Sources: the pipeline of the car (Cartographer pose at 200 Hz, EKF of gyro and wheel odometry, car state at 100 Hz, control on every 4th
+# state) and the noise measured on the recording of 2026-11-16 and on earlier ones. [brackets] = measured values.
+
+groups:
+  timing:                  # control loop: phase-locked to every 4th 100 Hz car_state message
+    p: 0.8
+    period_scale: [0.98, 1.02]   # real period / nominal 40 ms [0.91 Oct-early Dec 2025, 1.00 later]
+    jitter: [0.003, 0.01]         # [s] std of the period per step [8.8 ms in the 2026-11-10 bag; +-10 ms = one state period]
+    stale: [0.0, 0.01]           # probability the observation is the previous one again [no repeats in the CSVs]
+
+  pose:                    # Cartographer (pure localisation): extrapolated TF, white part of the error
+    p: 1.0
+    delay: [0.0, 0.02]           # [s] TF is extrapolated to now; scan matching lags in fast turns
+    xy_std: [0.002, 0.005]       # [m] at standstill / low speed [standstill 3.5-4 mm; driving 5 mm + ...]
+    xy_speed: [0.0005, 0.002]       # [m per m/s] [... + 2.5 mm per m/s; 6-22 mm per recording]
+    yaw_std: [0.0015, 0.005]     # [rad] [standstill 0.0005; driving 0.004-0.017, worst on IPZ10]
+    tail_dof: [4.0, 10.0]        # Student-t degrees of freedom of all measurement noise [kurtosis 5.6-12 ~ dof 5]
+    frame_offset: [-0.02, 0.02]  # [m] reported point ahead (+) of the simulator's position along the body axis
+                                 # [base_link ~0.12 m behind the CoG until 2026-02-02, the CoG since]
+    log: [xy_std, yaw_std, tail_dof]
+
+  pose_drift:              # slow wander of the localisation (scan-matching bias, featureless walls, map quality)
+    p: 0.85
+    along: [0.0, 0.02]           # [m] stationary std [standstill drift 2.8 cm over 9 min]
+    lateral: [0.0, 0.012]         # [m]
+    yaw: [0.0, 0.004]             # [rad] [standstill 0.012 rad over 9 min]
+    tau: [5.0, 60.0]             # [s] [standstill correlation time 6-54 s]
+    log: [tau]
+
+  pose_jumps:              # relocalisation jumps that fade out again
+    p: 0.6
+    rate: [0.0, 0.02]             # [1/s] [0-0.01 /s in Jan 2026; up to 8 % of steps > 10 cm off in Nov 2025]
+    size: [0.05, 0.15]            # [m] std per axis [0.13 m fitted; car_state resets differentiation above 0.3 m]
+    yaw: [0.0, 0.015]             # [rad]
+    recover_tau: [0.1, 0.3]     # [s]
+    log: [size, recover_tau]
+
+  map_offset:              # constant offset of the map frame against the walls (map building error)
+    p: 0.5
+    dx: [-0.02, 0.02]            # [m]
+    dy: [-0.02, 0.02]
+    dyaw: [-0.005, 0.005]          # [rad]
+
+  ekf:                     # robot_localization EKF (100 Hz): shared delay and low-pass of the wheel speed and gyro
+    p: 1.0
+    delay: [0.01, 0.03]           # [s]
+    lag_tau: [0.0, 0.02]         # [s]
+
+  v_x:                     # pose-derived (car_state_node until 2026-11) or wheel odometry through the EKF (now)
+    p: 1.0
+    pose_weight: [0.0, 0.1]      # 1 = finite difference of the observed pose (old pipeline), 0 = wheel speed
+    pose_tau: [0.04, 0.1]        # [s] low-pass of the pose-derived v_x [EMA 0.15 per 10 ms tick = 62 ms -> 40 ms lag]
+    scale: [0.97, 1.03]          # tyre radius / ERPM gain (recalibrated 2026-11-03: 4352 -> 3497)
+    offset: [-0.02, 0.02]        # [m/s]
+    std: [0.003, 0.012]           # [m/s] [0.02 pure measurement (pose-derived era); EKF wheel speed 2026-11-16: 0.006]
+    std_speed: [0.0, 0.01]       # [m/s per m/s] [0.03 pure measurement, up to 0.055 incl. real surge]
+    slip_gain: [0.0, 0.02]       # [s] x longitudinal acceleration: wheel spin / lock (4WD), wheel-speed source
+    deadband: [0.0, 0.05]         # [m/s] reads 0 below this
+    zero_to_0.1: [0.0, 1.0]      # > 0.5: a standing car reads v_x = 0.1 (gym_bridge replaces 0 by 0.1); p ~ 0.5
+    log: [std]
+
+  v_y:                     # finite difference of the observed pose in the body frame, clamped +-2 m/s, low-passed
+    p: 1.0
+    pose_weight: [0.9, 1.0]      # [1.0 on the car: v_y is purely pose-derived]
+    tau: [0.17, 0.22]              # [s] [EMA 0.05 per tick (old) / tau 0.195 s (now)]
+    gain: [0.9, 1.05]             # x true v_y, for the non-pose part
+    cog_shift: [0.12, 0.15]       # [m] + yaw rate x this (car_state_node shifts v_y to the CoG with 0.135 m)
+    bias: [-0.01, 0.01]          # [m/s]
+    std: [0.005, 0.02]           # [m/s] extra noise on top [total 0.024-0.076 per recording; standstill 0.019]
+    log: [std]
+
+  yaw_rate:                # IMU gyro (ESP32 board in 2025, VESC from 2026-03) through the EKF
+    p: 1.0
+    extra_delay: [0.0, 0.02]      # [s] on top of the EKF delay [80 ms behind the heading in 25 of 27 segments]
+    scale: [1.04, 1.12]          # [+3.4 % in every session; with the clock error the gyro reads 0-16 % above dtheta/dt]
+    bias: [-0.02, 0.02]            # [rad/s] (bias-calibrated at start, imu_calibration.yaml)
+    drift: [0.0, 0.003]           # [rad/s] stationary std of a slow bias drift
+    drift_tau: [10.0, 200.0]     # [s]
+    std: [0.006, 0.02]           # [rad/s] [standstill 0.002; driving 0.02-0.04]
+    noise_tau: [0.0, 0.04]       # [s] correlation time of that noise [residual is coloured: estimators disagree]
+    vibration: [0.0, 0.002]      # [rad/s per m/s] extra noise with speed
+    log: [std, drift_tau]
+
+  steering:                # not measured: the last command, rate-limited (car_state_node's servo model)
+    p: 0.95                      # off = the true wheel angle (a car with a steering sensor)
+    echo_steps: [2, 4]           # integer, + the 1 step the echo always has [Jan 2026: 1-2 steps; 2026-11-16: 4 steps]
+    rate_limit: [3.0, 4.0]       # [rad/s] [3.5]
+    gain: [0.97, 1.03]            # [1: the echo is exact; apparent gains 0.54-1.1 came from the rate limit and chatter]
+    lag_tau: [0.0, 0.01]         # [s]
+
+  lidar:                   # 2D laser scan (vehicle_model/lidar.py). [brackets] = fitted to the 2026-11-16 IPZ53 bag against the
+                           # SLAM map at the Cartographer pose (recordings_2026-11-17/lidar/lidar_noise2.json). Hokuyo-like
+                           # 1081 beams / 270 deg, 40 Hz. Ranges = measured plus margin both ways: a cleaner sensor / track
+                           # and a worse one (other mount, shiny or black walls, crowded track side, vibration) are inside.
+                           # off = noise-free scan, mounted at the CoG + 0.135 m.
+    p: 0.9
+    mount_x: [0.05, 0.25]        # [m] ahead of the simulator's reference point [0.27 ahead of base_link = 0.135 ahead of the CoG]
+    mount_yaw: [-0.03, 0.03]     # [rad] mounting error [0.5 deg fitted]
+    latency: [0.0, 0.06]         # [s] age of the newest scan at the control step [40 Hz scans: 0-25 ms + transport]
+    sweep: [0.0, 0.025]          # [s] motion distortion: beams measured over this time, not deskewed [18.8 ms]
+    std: [0.003, 0.06]           # [m] white range noise per beam [core 4.2 cm below 0.5 m incl. map cells and pose error;
+                                 #  sensor spec ~1-3 cm]
+    std_range: [0.0, 0.02]       # [m per m] extra with range [core 6.6 cm at 1-2 m, 11 cm at 3-8 m, mostly pose error]
+    bias: [-0.03, 0.06]          # [m] [+3.4..4.5 cm vs the map, partly the map cells]
+    yaw_jitter: [0.0, 0.015]     # [rad] per scan, shared by all beams [neighbour-beam residual correlation 0.65-0.87]
+    dropout: [0.0002, 0.02]      # share of beams without return (read max range) [0.25 %; black / glass surfaces more]
+    dropout_far: [0.0, 0.08]     # extra share per 4 m beyond 4 m [+2.5 % at 5-8 m]
+    long: [0.0, 0.1]             # share of beams passing the first wall (gaps, thin or shiny walls) [4.3 %; the sim
+                                 #  counts about half of them as > 0.3 m long, so 0.04-0.09 reproduces the bag]
+    blobs: [0.0, 3.0]            # short-outlier objects per scan (1-6 deg wide, 25-90 % of the range) [1.7 % of beams,
+                                 #  clustered: 76 % have a short neighbour; people, cones, track-side objects]
+    self_angle: [1.92, 2.36]     # [rad] beams beyond this |angle| can see the car body [112 deg]
+    self_prob: [0.0, 1.0]        # share of scans where they do [51 %]
+    self_range: [0.06, 0.15]     # [m] [0.104]
+    log: [std, dropout]

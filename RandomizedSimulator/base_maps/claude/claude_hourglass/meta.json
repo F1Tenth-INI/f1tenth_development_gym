@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/hourglass.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "hourglass",
+ "source": "claude",
+ "name": "claude_hourglass",
+ "descriptors": {
+  "length": 105.00037455299682,
+  "width_median": 1.54,
+  "width_min": 1.505,
+  "width_p10": 1.505,
+  "width_max": 1.575,
+  "width_cv": 0.011197046798359925,
+  "L_over_W": 68.18206139804988,
+  "hairpin_frac": 0.03428571428571429,
+  "corner_frac": 0.34095238095238095,
+  "n_corners": 23,
+  "longest_straight_frac": 0.032380952380952385,
+  "turning": 2.4955636517609214,
+  "polar_multi": 0.13333333333333333,
+  "open_frac": 0.0,
+  "asym": 0.012510822510822505,
+  "aspect": 2.167516292869614,
+  "min_radius_over_W": 0.6453369015893152
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5477200150489807,
+   "max_dev": 0.0664283490129346,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

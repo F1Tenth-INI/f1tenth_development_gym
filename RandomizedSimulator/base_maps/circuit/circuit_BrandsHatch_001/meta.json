@@ -1,0 +1,40 @@
+{
+ "params": {
+  "ratio": 43.938046011420454
+ },
+ "source": "circuit",
+ "name": "circuit_BrandsHatch_001",
+ "descriptors": {
+  "length": 126.68790394169189,
+  "width_median": 2.1,
+  "width_min": 1.75,
+  "width_p10": 1.82,
+  "width_max": 2.6950000000000003,
+  "width_cv": 0.12409230244538785,
+  "L_over_W": 60.32757330556756,
+  "hairpin_frac": 0.056827150749802685,
+  "corner_frac": 0.47355958958168903,
+  "n_corners": 10,
+  "longest_straight_frac": 0.08208366219415944,
+  "turning": 2.9834020347015873,
+  "polar_multi": 0.3611111111111111,
+  "open_frac": 0.0,
+  "asym": 0.014075243357011309,
+  "aspect": 1.7416799682013624,
+  "min_radius_over_W": 0.36349065322872176
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.7099300026893616,
+   "max_dev": 0.05199045110081047,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "orig": "BrandsHatch",
+ "obstacles": []
+}

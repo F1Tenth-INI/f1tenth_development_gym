@@ -1,0 +1,13 @@
+image: circuit_MexicoCity_006.png
+resolution: 0.05
+origin:
+- -18.51859523166647
+- -39.177429264714725
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - -0.23728803362861842
+  - 0.14893158715753055
+  - 2.982251319936644

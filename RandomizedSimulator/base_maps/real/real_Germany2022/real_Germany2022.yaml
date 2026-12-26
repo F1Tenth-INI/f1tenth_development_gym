@@ -1,0 +1,13 @@
+image: real_Germany2022.png
+resolution: 0.05
+origin:
+- -7.147058
+- -8.186018
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 3.202599813951837
+  - 2.7562561371446956
+  - 3.1121950061880552

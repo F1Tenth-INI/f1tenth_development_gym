@@ -1,0 +1,52 @@
+{
+ "params": {
+  "kinds": [
+   "corner",
+   "s",
+   "chicane",
+   "corner",
+   "s",
+   "corner",
+   "corner",
+   "s",
+   "corner",
+   "corner"
+  ],
+  "n": 10
+ },
+ "source": "pieces",
+ "name": "pieces_0001",
+ "descriptors": {
+  "length": 130.394982385502,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.065,
+  "width_max": 2.135,
+  "width_cv": 0.00591120424751329,
+  "L_over_W": 62.09284875500095,
+  "hairpin_frac": 0.019938650306748466,
+  "corner_frac": 0.6050613496932515,
+  "n_corners": 12,
+  "longest_straight_frac": 0.20782208588957057,
+  "turning": 2.809800050312068,
+  "polar_multi": 0.06666666666666667,
+  "open_frac": 0.0,
+  "asym": 0.008116053169734166,
+  "aspect": 1.6828700434765576,
+  "min_radius_over_W": 0.7309900941937223
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8215800523757935,
+   "max_dev": 0.06574157335849345,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 1979105680,
+ "obstacles": []
+}

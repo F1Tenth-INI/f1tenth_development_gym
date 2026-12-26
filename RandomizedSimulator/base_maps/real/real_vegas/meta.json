@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "track_generator/external/f1tenth_gym/gym/f110_gym/envs/maps",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "vegas",
+ "source": "real",
+ "name": "real_vegas",
+ "descriptors": {
+  "length": 475.06926542259134,
+  "width_median": 4.13,
+  "width_min": 3.64,
+  "width_p10": 3.92,
+  "width_max": 12.600000000000001,
+  "width_cv": 0.33531465406835115,
+  "L_over_W": 115.02887782629331,
+  "hairpin_frac": 0.0677752052199537,
+  "corner_frac": 0.3374026520732477,
+  "n_corners": 18,
+  "longest_straight_frac": 0.1406019785308356,
+  "turning": 5.2394055770661865,
+  "polar_multi": 0.275,
+  "open_frac": 0.03746579667438434,
+  "asym": 0.07105729748242119,
+  "aspect": 3.0071422000027246,
+  "min_radius_over_W": 0.30570546776904745
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 1.5757499933242798,
+   "max_dev": 0.07067992843538454,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

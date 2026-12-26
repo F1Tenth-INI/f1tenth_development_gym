@@ -1,0 +1,13 @@
+image: maze_0007.png
+resolution: 0.05
+origin:
+- -3.863895932901799
+- -3.863895932901799
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - -1.071282048882164
+  - 4.2996216376145755
+  - -0.4989137175387496

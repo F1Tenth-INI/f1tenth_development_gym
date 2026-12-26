@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/drift_arena.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "drift_arena",
+ "source": "claude",
+ "name": "claude_drift_arena",
+ "descriptors": {
+  "length": 106.9790045079522,
+  "width_median": 2.03,
+  "width_min": 2.03,
+  "width_p10": 2.03,
+  "width_max": 12.075000000000001,
+  "width_cv": 0.7727884823465823,
+  "L_over_W": 52.69901699899123,
+  "hairpin_frac": 0.04205607476635514,
+  "corner_frac": 0.3186915887850467,
+  "n_corners": 9,
+  "longest_straight_frac": 0.302803738317757,
+  "turning": 1.8528601220994096,
+  "polar_multi": 0.0,
+  "open_frac": 0.13457943925233645,
+  "asym": 0.1931679020302933,
+  "aspect": 2.0270550339913718,
+  "min_radius_over_W": 0.4141965428499819
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.811750054359436,
+   "max_dev": 0.08818286280614476,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

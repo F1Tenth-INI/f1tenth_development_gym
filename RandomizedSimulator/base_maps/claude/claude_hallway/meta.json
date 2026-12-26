@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/hallway.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "hallway",
+ "source": "claude",
+ "name": "claude_hallway",
+ "descriptors": {
+  "length": 115.47896777125555,
+  "width_median": 2.2399999999999998,
+  "width_min": 1.505,
+  "width_p10": 2.2399999999999998,
+  "width_max": 3.745,
+  "width_cv": 0.15278244533366847,
+  "L_over_W": 51.553110612167664,
+  "hairpin_frac": 0.05541125541125541,
+  "corner_frac": 0.4103896103896104,
+  "n_corners": 20,
+  "longest_straight_frac": 0.11688311688311688,
+  "turning": 2.4493949666366617,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.052191558441558455,
+  "aspect": 1.827016136771969,
+  "min_radius_over_W": 0.4146347772090532
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5252500176429749,
+   "max_dev": 0.07375557685675946,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

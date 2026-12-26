@@ -1,0 +1,13 @@
+image: oai_0006.png
+resolution: 0.05
+origin:
+- -14.333362292434503
+- -16.25794278858762
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 21.606223974889186
+  - -6.589959053556599
+  - 1.4444538128712063

@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "utilities/maps/icra2022",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "icra2022",
+ "source": "real",
+ "name": "real_icra2022",
+ "descriptors": {
+  "length": 64.60356342296805,
+  "width_median": 1.9600000292062758,
+  "width_min": 1.260000018775463,
+  "width_p10": 1.4350000213831664,
+  "width_max": 3.9200000584125516,
+  "width_cv": 0.2594051472901928,
+  "L_over_W": 32.96100125525508,
+  "hairpin_frac": 0.21052631578947367,
+  "corner_frac": 0.5727554179566563,
+  "n_corners": 8,
+  "longest_straight_frac": 0.047987616099071206,
+  "turning": 3.140272080213467,
+  "polar_multi": 0.12222222222222222,
+  "open_frac": 0.0,
+  "asym": 0.06490490933215391,
+  "aspect": 3.608100695978504,
+  "min_radius_over_W": 0.2929886581237199
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.4775000214576721,
+   "max_dev": 0.07833707752444607,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

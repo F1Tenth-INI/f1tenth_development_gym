@@ -1,0 +1,13 @@
+image: claude_trident.png
+resolution: 0.05
+origin:
+- 0.0
+- 0.0
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 22.197053257249802
+  - 18.639905307691592
+  - 2.976350210852311

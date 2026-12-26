@@ -1,0 +1,13 @@
+image: spiral_0007.png
+resolution: 0.05
+origin:
+- -14.98181366187327
+- -17.043029942825015
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 3.1090186512680007
+  - -1.5141253439724716
+  - -2.6023389861759583

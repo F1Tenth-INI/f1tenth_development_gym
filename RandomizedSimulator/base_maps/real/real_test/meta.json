@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "track_generator/external/race_stack/stack_master/maps/test",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "test",
+ "source": "real",
+ "name": "real_test",
+ "descriptors": {
+  "length": 85.6459970836489,
+  "width_median": 3.0450000453740356,
+  "width_min": 3.010000044852495,
+  "width_p10": 3.010000044852495,
+  "width_max": 7.805000116303562,
+  "width_cv": 0.10669291315782771,
+  "L_over_W": 28.12676381196194,
+  "hairpin_frac": 0.13885647607934656,
+  "corner_frac": 0.6814469078179697,
+  "n_corners": 5,
+  "longest_straight_frac": 0.06417736289381563,
+  "turning": 2.3752469092755124,
+  "polar_multi": 0.8777777777777778,
+  "open_frac": 0.004667444574095682,
+  "asym": 0.02568435735457826,
+  "aspect": 1.1172497218459052,
+  "min_radius_over_W": 0.4457608490775554
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 1.2892500162124634,
+   "max_dev": 0.05805486770826765,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

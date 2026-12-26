@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "track_generator/external/race_stack/stack_master/maps/hangar_1905_v0",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "hangar_1905_v0",
+ "source": "real",
+ "name": "real_hangar_1905_v0",
+ "descriptors": {
+  "length": 61.71479403867463,
+  "width_median": 2.1700000323355195,
+  "width_min": 1.4350000213831664,
+  "width_p10": 1.6100000239908694,
+  "width_max": 5.005000074580312,
+  "width_cv": 0.30774893859899366,
+  "L_over_W": 28.43999682905648,
+  "hairpin_frac": 0.26580226904376014,
+  "corner_frac": 0.6142625607779578,
+  "n_corners": 9,
+  "longest_straight_frac": 0.05348460291734198,
+  "turning": 3.2282672634909675,
+  "polar_multi": 0.125,
+  "open_frac": 0.011345218800648298,
+  "asym": 0.11546504940659802,
+  "aspect": 3.6389226988263617,
+  "min_radius_over_W": 0.26765823710901826
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5252500176429749,
+   "max_dev": 0.07227894617417355,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

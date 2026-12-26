@@ -1,0 +1,13 @@
+image: circuit_MoscowRaceway_008.png
+resolution: 0.05
+origin:
+- -47.39425616423946
+- -7.935054209336583
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 0.03621805307271512
+  - 0.012087177092369158
+  - 1.4597622710771312

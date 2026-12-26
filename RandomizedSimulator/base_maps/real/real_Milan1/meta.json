@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "utilities/maps/Milan1",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "Milan1",
+ "source": "real",
+ "name": "real_Milan1",
+ "descriptors": {
+  "length": 35.55429230744301,
+  "width_median": 2.2575000336393716,
+  "width_min": 1.64500002451241,
+  "width_p10": 1.7675000263378025,
+  "width_max": 6.895000102743506,
+  "width_cv": 0.27745002885732456,
+  "L_over_W": 15.749409425312415,
+  "hairpin_frac": 0.36797752808988765,
+  "corner_frac": 0.8061797752808989,
+  "n_corners": 5,
+  "longest_straight_frac": 0.019662921348314606,
+  "turning": 2.0230080839620026,
+  "polar_multi": 0.7416666666666667,
+  "open_frac": 0.014044943820224719,
+  "asym": 0.04855848793659088,
+  "aspect": 1.9685983527905482,
+  "min_radius_over_W": 0.36027764730480033
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.6161850094795227,
+   "max_dev": 0.11406724591674779,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

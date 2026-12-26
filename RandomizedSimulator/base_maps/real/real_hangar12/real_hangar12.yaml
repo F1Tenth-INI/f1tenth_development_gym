@@ -1,0 +1,13 @@
+image: real_hangar12.png
+resolution: 0.05000000074505806
+origin:
+- -10.508952
+- -11.079179
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - -4.41803229126579
+  - -6.480401563138229
+  - 0.13847938021138093

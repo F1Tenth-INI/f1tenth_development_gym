@@ -1,0 +1,60 @@
+# Live-trained residual of mppi-cad: which model, how it is trained, when the controller uses it.
+# Defaults = the models of the thesis (CAD chapter). The controller itself (rollouts, threads, local or server training)
+# is configured in utilities/Settings.py, MPPI_CAD_*.
+
+model: cad                     # cad: Convex Attention Dynamics (embedding network + memory of transitions) | mlp
+
+cad:
+  hidden: 32                   # embedding network 18 -> hidden -> embedding, one ReLU layer
+  embedding: 20                # fixed in C (c/residual.h, CAD_D)
+  temperature: 0.1             # kernel exp(-distance / temperature)
+  memory: 3000                 # stored transitions; when full, the densest one is replaced
+  exclude_rows: 3              # transitions at most this many control steps apart do not count towards each other's density
+mlp:
+  hidden: [128, 128]           # 18 -> 128 -> 128 -> 6, ReLU
+
+offset_network:                # corrects the measured start state of every rollout (training and driving)
+  enabled: true
+  hidden: 32
+  max_offset: 4.0              # [noise levels], bound of the offset (tanh)
+  penalty: 0.01                # x squared offset in noise levels, added to the loss
+  learning_rate: 3.0e-3
+  # noise level of the measured state: yaw rate [rad/s], v_x [m/s], v_y [m/s], heading [rad], x [m], y [m]
+  # (white noise from second differences of the IPZ20 recording of 2026-01-16; v_y set by hand)
+  noise_levels: [0.0204, 0.1646, 0.1, 0.00494, 0.00843, 0.00865]
+
+training:
+  start_after_s: 10            # [s of driving] first gradient step; also the data that set the output scales
+  steps_per_s: 5               # gradient steps per second of driving
+  batch: 48                    # rollouts per gradient step
+  horizon: [12, 25]            # rollout length [control steps]: grows from the first to the second value ...
+  horizon_growth_steps: 750    # ... over this many gradient steps
+  loss_points: [0.2, 0.4, 0.6, 0.8, 1.0]      # fractions of the rollout at which the squared error is taken
+  loss_scales: {yaw_rate: 0.3, v_x: 0.2, heading: 0.05, x: 0.1, y: 0.1, v_y: 0.2}
+  learning_rate: 1.0e-3
+  grad_clip: 1.0
+  mask_rows: 50                # cad: a training rollout does not retrieve transitions within this many control steps of itself
+  seed: 0
+
+data:
+  min_speed: 0.5               # [m/s] slower transitions are not used
+  max_position_residual: 0.5   # [m] larger one-step errors (localisation jumps) are not used
+  steering_angle: model        # model: integrated from the commands with the servo model, as in the thesis | observed: from the car state
+  # normalization of the 18 inputs (yaw rate, v_x, v_y, steering angle, steering command, acceleration command at the
+  # last three control steps, oldest first), from the IPZ53 recording of 2026-11-16
+  input_mean: [-0.52672, 2.65373, -0.0081, -0.05885, -0.04954, 1.72639,
+               -0.52406, 2.65655, -0.00763, -0.05843, -0.04911, 1.71196,
+               -0.52195, 2.65872, -0.00732, -0.05813, -0.04888, 1.69933]
+  input_std:  [1.17685, 1.03189, 0.20754, 0.13104, 0.11239, 1.37363,
+               1.17878, 1.03128, 0.20793, 0.13087, 0.11207, 1.38971,
+               1.1804, 1.03074, 0.20812, 0.1307, 0.11203, 1.40694]
+
+driving:
+  use_after_s: 180             # [s of driving] the MPPI rollouts use the residual from then on, Pacejka alone before. In the
+                               # thesis experiment both models needed 2-4 minutes until they predicted better than Pacejka.
+  step_budget_ms: 20           # cad: at start the memory is reduced until one control step takes at most this long on this computer
+
+files:
+  load: null                   # a saved model (.pt) to start from; it is used from the first second and trained further
+  save: null                   # path (.pt): the current model is written there every save_every_s and at the end
+  save_every_s: 30

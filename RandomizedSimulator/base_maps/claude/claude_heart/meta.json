@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/heart.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "heart",
+ "source": "claude",
+ "name": "claude_heart",
+ "descriptors": {
+  "length": 86.40852771227631,
+  "width_median": 1.75,
+  "width_min": 1.6799999999999997,
+  "width_p10": 1.7149999999999999,
+  "width_max": 1.7850000000000001,
+  "width_cv": 0.010176370745014037,
+  "L_over_W": 49.376301549872174,
+  "hairpin_frac": 0.03935185185185185,
+  "corner_frac": 0.5335648148148148,
+  "n_corners": 6,
+  "longest_straight_frac": 0.09953703703703703,
+  "turning": 1.8167798652560252,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.012060185185185224,
+  "aspect": 1.1554647879054811,
+  "min_radius_over_W": 0.4567218745601918
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.6414650082588196,
+   "max_dev": 0.06900468718032195,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

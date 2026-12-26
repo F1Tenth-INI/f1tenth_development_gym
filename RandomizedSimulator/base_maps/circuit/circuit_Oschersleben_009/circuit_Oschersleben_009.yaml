@@ -1,0 +1,13 @@
+image: circuit_Oschersleben_009.png
+resolution: 0.05
+origin:
+- -30.568178479662617
+- -6.305094695187564
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 0.24886045995425435
+  - -0.09386955456784601
+  - -0.2742579360479169

@@ -1,0 +1,13 @@
+image: spline_0000.png
+resolution: 0.05
+origin:
+- -21.606956956107634
+- -24.0766517242623
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 26.327707930173226
+  - 5.908181269482023
+  - 2.0322884252631677

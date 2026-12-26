@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/tightening.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "tightening",
+ "source": "claude",
+ "name": "claude_tightening",
+ "descriptors": {
+  "length": 69.7680484150025,
+  "width_median": 1.82,
+  "width_min": 1.8199999999999998,
+  "width_p10": 1.82,
+  "width_max": 1.855,
+  "width_cv": 0.009521295969836753,
+  "L_over_W": 38.334092535715655,
+  "hairpin_frac": 0.01002865329512894,
+  "corner_frac": 0.6275071633237822,
+  "n_corners": 4,
+  "longest_straight_frac": 0.09742120343839543,
+  "turning": 1.7402621228935382,
+  "polar_multi": 0.08333333333333333,
+  "open_frac": 0.0,
+  "asym": 0.011020498126515298,
+  "aspect": 1.895523132872464,
+  "min_radius_over_W": 0.9092104148482946
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.7162500023841858,
+   "max_dev": 0.056138568156554804,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

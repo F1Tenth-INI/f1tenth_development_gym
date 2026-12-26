@@ -1,0 +1,41 @@
+{
+ "params": {
+  "turns": 1.245784577794307,
+  "square": false
+ },
+ "source": "spiral",
+ "name": "spiral_0000",
+ "descriptors": {
+  "length": 153.3415910927689,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.065,
+  "width_max": 2.205,
+  "width_cv": 0.00798655717565081,
+  "L_over_W": 73.01980528227091,
+  "hairpin_frac": 0.05283757338551859,
+  "corner_frac": 0.7775603392041748,
+  "n_corners": 7,
+  "longest_straight_frac": 0.003913894324853229,
+  "turning": 4.107841436011469,
+  "polar_multi": 1.0,
+  "open_frac": 0.0,
+  "asym": 0.009654272667971314,
+  "aspect": 1.1665201158164533,
+  "min_radius_over_W": 0.48169559798826106
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8531800508499146,
+   "max_dev": 0.052820033269070574,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 1702711595,
+ "obstacles": []
+}

@@ -1,0 +1,40 @@
+{
+ "params": {
+  "ratio": 33.635372551563954
+ },
+ "source": "circuit",
+ "name": "circuit_IMS_004",
+ "descriptors": {
+  "length": 66.99446054419178,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.0999999999999996,
+  "width_max": 2.1,
+  "width_cv": 0.004801832595065188,
+  "L_over_W": 31.90212406866275,
+  "hairpin_frac": 0.0,
+  "corner_frac": 0.43283582089552236,
+  "n_corners": 4,
+  "longest_straight_frac": 0.016417910447761194,
+  "turning": 1.1177887066192715,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.005273631840796032,
+  "aspect": 1.707570528452957,
+  "min_radius_over_W": 1.8716053690832897
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8595000505447388,
+   "max_dev": 0.05131330657679008,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "orig": "IMS",
+ "obstacles": []
+}

@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "track_generator/external/race_stack/stack_master/maps/zuri",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "zuri",
+ "source": "real",
+ "name": "real_zuri",
+ "descriptors": {
+  "length": 119.19048451883307,
+  "width_median": 1.6800000250339506,
+  "width_min": 1.1200000166893005,
+  "width_p10": 1.4000000208616257,
+  "width_max": 3.5350000526756045,
+  "width_cv": 0.26408271085530266,
+  "L_over_W": 70.94671591830743,
+  "hairpin_frac": 0.06879194630872483,
+  "corner_frac": 0.5679530201342282,
+  "n_corners": 20,
+  "longest_straight_frac": 0.03187919463087248,
+  "turning": 4.002200251095835,
+  "polar_multi": 0.9861111111111112,
+  "open_frac": 0.03271812080536913,
+  "asym": 0.017757270693512305,
+  "aspect": 2.6939560341442874,
+  "min_radius_over_W": 0.4947064200997427
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.38199999928474426,
+   "max_dev": 0.06070205062604796,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

@@ -1,0 +1,40 @@
+{
+ "params": {
+  "ratio": 78.10945395496492
+ },
+ "source": "circuit",
+ "name": "circuit_Melbourne_005",
+ "descriptors": {
+  "length": 153.10944910133327,
+  "width_median": 2.1,
+  "width_min": 1.4000000000000001,
+  "width_p10": 1.96,
+  "width_max": 5.075,
+  "width_cv": 0.1357071047038783,
+  "L_over_W": 72.90926147682536,
+  "hairpin_frac": 0.0790333115610712,
+  "corner_frac": 0.41280209013716523,
+  "n_corners": 20,
+  "longest_straight_frac": 0.1273677335075114,
+  "turning": 3.5201968323562753,
+  "polar_multi": 0.05277777777777778,
+  "open_frac": 0.002612671456564337,
+  "asym": 0.020411495754408877,
+  "aspect": 2.2541888391922655,
+  "min_radius_over_W": 0.4342953318898539
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5252500176429749,
+   "max_dev": 0.06476939569726742,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "orig": "Melbourne",
+ "obstacles": []
+}

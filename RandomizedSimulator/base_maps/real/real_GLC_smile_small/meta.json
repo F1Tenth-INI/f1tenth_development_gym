@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "track_generator/external/race_stack/stack_master/maps/GLC_smile_small",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "GLC_smile_small",
+ "source": "real",
+ "name": "real_GLC_smile_small",
+ "descriptors": {
+  "length": 28.750431758394797,
+  "width_median": 1.5050000224262474,
+  "width_min": 1.08500001616776,
+  "width_p10": 1.1900000177323817,
+  "width_max": 4.37500006519258,
+  "width_cv": 0.33563336799743465,
+  "L_over_W": 19.103276631215937,
+  "hairpin_frac": 0.3125,
+  "corner_frac": 0.7916666666666666,
+  "n_corners": 7,
+  "longest_straight_frac": 0.04513888888888889,
+  "turning": 2.4257218877455293,
+  "polar_multi": 0.7472222222222222,
+  "open_frac": 0.041666666666666664,
+  "asym": 0.1207202842377261,
+  "aspect": 1.545638551476317,
+  "min_radius_over_W": 0.28553073316294336
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.3279300034046173,
+   "max_dev": 0.09563911677177031,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

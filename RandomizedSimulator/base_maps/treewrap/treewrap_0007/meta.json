@@ -1,0 +1,41 @@
+{
+ "params": {
+  "n": 6,
+  "d": 0.3232714534056297
+ },
+ "source": "treewrap",
+ "name": "treewrap_0007",
+ "descriptors": {
+  "length": 80.1746622174916,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.065,
+  "width_max": 3.1499999999999995,
+  "width_cv": 0.056770654918326446,
+  "L_over_W": 38.1784105797579,
+  "hairpin_frac": 0.05610972568578554,
+  "corner_frac": 0.5062344139650873,
+  "n_corners": 9,
+  "longest_straight_frac": 0.08229426433915212,
+  "turning": 2.5744738208704967,
+  "polar_multi": 0.044444444444444446,
+  "open_frac": 0.0,
+  "asym": 0.016147132169576077,
+  "aspect": 1.0486055899479627,
+  "min_radius_over_W": 0.40573948109291136
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.811750054359436,
+   "max_dev": 0.06834233174065434,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 2763651139,
+ "obstacles": []
+}

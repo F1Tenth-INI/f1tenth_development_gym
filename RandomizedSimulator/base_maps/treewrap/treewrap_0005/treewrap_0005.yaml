@@ -1,0 +1,13 @@
+image: treewrap_0005.png
+resolution: 0.05
+origin:
+- -2.800444664658248
+- -4.542795889946593
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 5.351906227736127
+  - 0.9101514830305583
+  - -1.5417502434211972

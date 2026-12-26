@@ -1,0 +1,47 @@
+{
+ "params": {
+  "base": {
+   "n": 7,
+   "noise": 0.15144174814923797,
+   "aspect": 1.3746005806355548,
+   "width_frac": 0.08698671095728171
+  },
+  "islands": 1,
+  "L_over_w": 82.97344984872257
+ },
+ "source": "blob",
+ "name": "blob_0003",
+ "descriptors": {
+  "length": 161.39168228191474,
+  "width_median": 2.1,
+  "width_min": 1.33,
+  "width_p10": 1.435,
+  "width_max": 6.264999999999999,
+  "width_cv": 0.36233176348905827,
+  "L_over_W": 76.85318203900701,
+  "hairpin_frac": 0.006815365551425031,
+  "corner_frac": 0.048327137546468404,
+  "n_corners": 3,
+  "longest_straight_frac": 0.0885997521685254,
+  "turning": 1.4066577525458255,
+  "polar_multi": 0.0,
+  "open_frac": 0.03841387856257745,
+  "asym": 0.03262081784386617,
+  "aspect": 1.222736515278856,
+  "min_radius_over_W": 0.8110527447312993
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5270050168037415,
+   "max_dev": 0.08217399761019031,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 3026431988,
+ "obstacles": []
+}

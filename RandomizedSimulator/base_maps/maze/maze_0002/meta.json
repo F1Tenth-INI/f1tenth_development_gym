@@ -1,0 +1,42 @@
+{
+ "params": {
+  "nx": 4,
+  "ny": 2,
+  "join": 1
+ },
+ "source": "maze",
+ "name": "maze_0002",
+ "descriptors": {
+  "length": 119.33436483527635,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.0999999999999996,
+  "width_max": 2.9749999999999996,
+  "width_cv": 0.04570370233327233,
+  "L_over_W": 56.82588801679826,
+  "hairpin_frac": 0.12238055322715842,
+  "corner_frac": 0.24308466051969824,
+  "n_corners": 6,
+  "longest_straight_frac": 0.18105616093880975,
+  "turning": 2.088204181479898,
+  "polar_multi": 0.9472222222222222,
+  "open_frac": 0.0,
+  "asym": 0.007152835987706067,
+  "aspect": 1.9898504137348647,
+  "min_radius_over_W": 0.4174961381538469
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.811750054359436,
+   "max_dev": 0.07684659465269997,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 2164992184,
+ "obstacles": []
+}

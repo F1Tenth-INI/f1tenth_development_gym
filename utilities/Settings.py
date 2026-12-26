@@ -2,11 +2,11 @@ import math
 import os
 
 _UTILITIES_DIR = os.path.dirname(os.path.abspath(__file__))
-_GENERATED_MAPS_DIR = os.path.join(os.path.dirname(_UTILITIES_DIR), "Control_Toolkit_ASF", "Controllers", "DeepEvolution", "maps")
+_GENERATED_MAPS_DIR = os.path.join(os.path.dirname(_UTILITIES_DIR), "RandomizedSimulator", "maps")
 
 
 def map_path(name: str) -> str:
-    """``utilities/maps/<name>``, or the generated map of that name under DeepEvolution/maps if only that exists."""
+    """``utilities/maps/<name>``, or the generated map of that name under RandomizedSimulator/maps if only that exists."""
     bundled = os.path.join(_UTILITIES_DIR, "maps", name)
     generated = os.path.join(_GENERATED_MAPS_DIR, name)
     if not os.path.isdir(bundled) and os.path.isfile(os.path.join(generated, name + ".yaml")):
@@ -235,26 +235,17 @@ class Settings():
     PLAN_EVERY_N_STEPS = 4 # in case of waypoints from MPC, plan the waypoints every Nth step
     
     
-    ## MPPI (C) + CAD residual trained live (CONTROLLER = 'mppi-cad', Control_Toolkit_ASF/Controllers/MPPICAD) ##
+    ## MPPI (C) + residual of the Pacejka model trained live, CAD or MLP (CONTROLLER = 'mppi-cad', Control_Toolkit_ASF/Controllers/MPPICAD) ##
+    # which model, its size and how it is trained: MPPICAD/config/live_residual.yaml
+    MPPI_CAD_CONFIG = None            # None: MPPICAD/config/live_residual.yaml | path of another config file
+    MPPI_CAD_ENABLED = True           # False: the C MPPI over Pacejka alone (= mppi-lite-jax)
     MPPI_CAD_ROLLOUTS = 512           # sampled control sequences per step (mppi-lite-jax: 512)
     MPPI_CAD_THREADS = 4              # OpenMP threads of the C rollouts
-    MPPI_CAD_ENABLED = True           # False: the C MPPI over Pacejka alone (= mppi-lite-jax)
-    MPPI_CAD_MEMORY = "auto"          # stored transitions (most recent) the rollouts retrieve from; cost ~ rollouts x horizon x memory. auto: the largest that keeps a control step within MPPI_CAD_STEP_BUDGET_MS on this machine (timed at start)
-    MPPI_CAD_STEP_BUDGET_MS = 20.0    # auto memory: time budget of one control step (half of the 40 ms period; the rest is margin)
-    MPPI_CAD_MAX_MEMORY = 3000        # upper bound = HWM_MEMORY_BANK_SIZE (the memory is a key bank with densest-key eviction)
-    MPPI_CAD_TRAINER = "local"        # local: fitted on this machine in a background thread | server: fitted on a training server (MPPICAD/remote.py), models streamed back
+    MPPI_CAD_TRAINER = "local"        # local: trained on this machine in a background thread | server: trained on a training server (MPPICAD/remote.py), models streamed back
+    MPPI_CAD_DEVICE = "cpu"           # local trainer: cpu | cuda
+    MPPI_CAD_TRAIN_THREADS = 2        # local trainer: torch threads
     MPPI_CAD_SERVER_HOST = "127.0.0.1"  # training server (start it there: python -m Control_Toolkit_ASF.Controllers.MPPICAD.remote --device cuda)
     MPPI_CAD_SERVER_PORT = 5077
-    MPPI_CAD_SERVER_TRAIN_SET = None  # server: transitions the encoder is fitted on; None: the whole memory
-    MPPI_CAD_MIN_TRANSITIONS = 150    # first fit after this many transitions (6 s of driving)
-    MPPI_CAD_REFIT_EVERY = 100        # new transitions between fits (4 s)
-    MPPI_CAD_TRAIN_SET = None         # queries of a fit: the most recent this many transitions; None: all (HWM_LLD_TRAIN_ON_ALL_ROWS). Keys: the bank (MPPI_CAD_MEMORY transitions, densest-key eviction as HWM_MEMORY_BANK_SIZE)
-    MPPI_CAD_STEPS = 2000             # max gradient steps per fit (warm start, early stopping on 20 % held-out transitions)
-    MPPI_CAD_PATIENCE = 3             # validation checks (every 250 steps) without improvement before a fit stops
-    MPPI_CAD_TRAIN_THREADS = 2        # torch threads of the trainer
-    MPPI_CAD_DEVICE = "cpu"           # trainer device: cpu | cuda
-    MPPI_CAD_MIN_SPEED = 0.5          # transitions slower than this [m/s] are not stored
-    MPPI_CAD_MAX_POSITION_RESIDUAL = 0.5  # transitions with a larger one-step position residual [m] are not stored (glitches)
 
     ## MPCC Controller (CONTROLLER = 'mpcc', Control_Toolkit_ASF/Controllers/MPCC) ##
     # Safety certificate (also what an RL residual would be filtered by): the plan followed by a braking manoeuvre

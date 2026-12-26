@@ -1,0 +1,40 @@
+{
+ "params": {
+  "ratio": 79.03400326557433
+ },
+ "source": "circuit",
+ "name": "circuit_Budapest_002",
+ "descriptors": {
+  "length": 154.64040288650054,
+  "width_median": 2.1,
+  "width_min": 1.6099999999999999,
+  "width_p10": 1.7149999999999999,
+  "width_max": 11.129999999999999,
+  "width_cv": 0.3992037258708159,
+  "L_over_W": 73.63828708880978,
+  "hairpin_frac": 0.11376858435681965,
+  "corner_frac": 0.4240465416936005,
+  "n_corners": 15,
+  "longest_straight_frac": 0.16483516483516483,
+  "turning": 4.1583502237054475,
+  "polar_multi": 0.18333333333333332,
+  "open_frac": 0.01680672268907563,
+  "asym": 0.052025425554837336,
+  "aspect": 1.240959830250502,
+  "min_radius_over_W": 0.3728306731139833
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.6414650082588196,
+   "max_dev": 0.06292469909862464,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "orig": "Budapest",
+ "obstacles": []
+}

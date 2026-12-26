@@ -1,0 +1,41 @@
+{
+ "params": {
+  "kind": "D",
+  "ratio": 9.026015808798057
+ },
+ "source": "compact",
+ "name": "compact_0012",
+ "descriptors": {
+  "length": 17.904733010784916,
+  "width_median": 2.0999999999999996,
+  "width_min": 2.065,
+  "width_p10": 2.065,
+  "width_max": 2.135,
+  "width_cv": 0.00792974587798048,
+  "L_over_W": 8.52606333846901,
+  "hairpin_frac": 0.19553072625698323,
+  "corner_frac": 0.888268156424581,
+  "n_corners": 1,
+  "longest_straight_frac": 0.0670391061452514,
+  "turning": 1.0366818689659363,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.015735567970204863,
+  "aspect": 1.1111558054651893,
+  "min_radius_over_W": 0.5454049778535315
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8215800523757935,
+   "max_dev": 0.05163788441640932,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 1475990033,
+ "obstacles": []
+}

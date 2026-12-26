@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/omega.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "omega",
+ "source": "claude",
+ "name": "claude_omega",
+ "descriptors": {
+  "length": 93.08462958825726,
+  "width_median": 1.54,
+  "width_min": 1.505,
+  "width_p10": 1.54,
+  "width_max": 5.3549999999999995,
+  "width_cv": 0.29845576400232604,
+  "L_over_W": 60.44456466769952,
+  "hairpin_frac": 0.10848549946294307,
+  "corner_frac": 0.3007518796992481,
+  "n_corners": 9,
+  "longest_straight_frac": 0.04081632653061225,
+  "turning": 3.6665831094986947,
+  "polar_multi": 0.925,
+  "open_frac": 0.024704618689581095,
+  "asym": 0.07379650424763205,
+  "aspect": 1.0834023188274486,
+  "min_radius_over_W": 0.34736772833358653
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5252500176429749,
+   "max_dev": 0.09142189638225043,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

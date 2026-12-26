@@ -1,0 +1,13 @@
+image: claude_lollipop.png
+resolution: 0.05
+origin:
+- 0.0
+- 0.0
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 10.248178034482596
+  - 31.65199308024951
+  - 3.046598738245765

@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/comb.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "comb",
+ "source": "claude",
+ "name": "claude_comb",
+ "descriptors": {
+  "length": 165.63745184425767,
+  "width_median": 1.33,
+  "width_min": 1.33,
+  "width_p10": 1.33,
+  "width_max": 1.505,
+  "width_cv": 0.026969719654438454,
+  "L_over_W": 124.53943747688545,
+  "hairpin_frac": 0.14484007242003621,
+  "corner_frac": 0.28968014484007243,
+  "n_corners": 24,
+  "longest_straight_frac": 0.05552202776101387,
+  "turning": 6.397048375190885,
+  "polar_multi": 0.9138888888888889,
+  "open_frac": 0.0,
+  "asym": 0.008433122637613949,
+  "aspect": 2.42667950746659,
+  "min_radius_over_W": 0.48253037643765645
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.45854002237319946,
+   "max_dev": 0.08137244227164504,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

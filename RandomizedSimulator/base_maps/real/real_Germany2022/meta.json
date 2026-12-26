@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "utilities/maps/Germany2022",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "Germany2022",
+ "source": "real",
+ "name": "real_Germany2022",
+ "descriptors": {
+  "length": 33.65372131654443,
+  "width_median": 1.75,
+  "width_min": 0.91,
+  "width_p10": 1.1549999999999998,
+  "width_max": 5.8100000000000005,
+  "width_cv": 0.5344323454048493,
+  "L_over_W": 19.230697895168245,
+  "hairpin_frac": 0.20474777448071216,
+  "corner_frac": 0.6379821958456974,
+  "n_corners": 10,
+  "longest_straight_frac": 0.017804154302670624,
+  "turning": 1.7608695777113625,
+  "polar_multi": 0.016666666666666666,
+  "open_frac": 0.11275964391691394,
+  "asym": 0.20528189910979228,
+  "aspect": 4.731542122069244,
+  "min_radius_over_W": 0.3269704808898445
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.2865000069141388,
+   "max_dev": 0.08130764409603007,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

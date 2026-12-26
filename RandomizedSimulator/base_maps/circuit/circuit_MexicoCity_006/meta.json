@@ -1,0 +1,40 @@
+{
+ "params": {
+  "ratio": 64.24321145879539
+ },
+ "source": "circuit",
+ "name": "circuit_MexicoCity_006",
+ "descriptors": {
+  "length": 154.99690077250423,
+  "width_median": 2.1,
+  "width_min": 1.855,
+  "width_p10": 1.96,
+  "width_max": 9.379999999999999,
+  "width_cv": 0.24501621739522053,
+  "L_over_W": 73.80804798690677,
+  "hairpin_frac": 0.08064516129032258,
+  "corner_frac": 0.3470967741935484,
+  "n_corners": 16,
+  "longest_straight_frac": 0.14580645161290323,
+  "turning": 3.42265462777442,
+  "polar_multi": 0.06111111111111111,
+  "open_frac": 0.007741935483870968,
+  "asym": 0.036559139784946244,
+  "aspect": 2.02557118635553,
+  "min_radius_over_W": 0.40788317841307503
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.7162500023841858,
+   "max_dev": 0.07527942031232271,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "orig": "MexicoCity",
+ "obstacles": []
+}

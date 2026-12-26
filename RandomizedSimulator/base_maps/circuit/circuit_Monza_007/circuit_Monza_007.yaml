@@ -1,0 +1,13 @@
+image: circuit_Monza_007.png
+resolution: 0.05
+origin:
+- -2.8399402285417894
+- -8.05692946832461
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - -0.013361667751168853
+  - -0.09809637122565698
+  - -1.631208371534148

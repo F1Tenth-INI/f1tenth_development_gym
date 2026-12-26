@@ -1,0 +1,13 @@
+image: real_baku.png
+resolution: 0.05000000074505806
+origin:
+- -8.4
+- -5.3500000000000005
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 7.990914803964993
+  - -3.97416019717196
+  - -0.00392909632387533

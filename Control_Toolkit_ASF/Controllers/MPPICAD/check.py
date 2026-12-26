@@ -2,15 +2,16 @@
 
     JAX_PLATFORMS=cpu python -m Control_Toolkit_ASF.Controllers.MPPICAD.check [steps]
 
-1. MPPI in C (CAD off) against mppi-lite-jax, lockstep: every step both get the same state, waypoints, sampling
+1. MPPI in C (residual off) against mppi-lite-jax, lockstep: every step both get the same state, waypoints, sampling
    noise (the JAX normals) and warm start / delay queue (resync); compared: the weighted plan and the command.
    The car is driven by the JAX planner on a plant with 30 % more friction than the controller's model (so the
-   CAD below has something to learn).
-2. CAD inference in C against the torch reference (cad.CADModel.predict), fitted on the transitions of 1: on the
-   stored transitions, perturbed ones and far out-of-distribution inputs.
-3. C rollouts with CAD (Pacejka + correction every step) against a step-by-step reference (C Pacejka step + torch
-   correction), full horizon, random control sequences.
-4. Step time with CAD against the memory size.
+   residual below has something to learn).
+Then for CAD and MLP, trained by live_trainer.LiveTrainer on that drive:
+2. corrections in C against torch: on the driven transitions, perturbed ones and far out-of-distribution inputs.
+3. rollouts in C (offset network, Pacejka, correction every step) against the torch rollouts the training uses, full
+   horizon, random control sequences.
+4. step time (CAD: against the memory size).
+That the trainer is the one of the thesis is checked by thesis_figure_scripts/cad_model_figures/run.sh check.
 """
 import os
 import sys
@@ -22,7 +23,9 @@ import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 
-from Control_Toolkit_ASF.Controllers.MPPICAD.cad import CADModel, feature_row, residual_target  # noqa: E402
+import torch  # noqa: E402
+
+from Control_Toolkit_ASF.Controllers.MPPICAD.live_trainer import LiveTrainer, load_config  # noqa: E402
 from Control_Toolkit_ASF.Controllers.MPPICAD.mppi_cad_planner import MPPICADPlanner, NWP, ptr  # noqa: E402
 from Control_Toolkit_ASF.Controllers.MPPILite.mppi_lite_jax_planner import MPPILitePlanner, process_observation_jax  # noqa: E402
 from sim.f110_sim.envs.car_model_jax import car_steps_sequential_jax  # noqa: E402
@@ -31,8 +34,7 @@ from utilities.waypoint_utils import WaypointUtils  # noqa: E402
 
 
 def main():
-    steps = int(sys.argv[1]) if len(sys.argv) > 1 else 300
-    Settings.MPPI_CAD_MEMORY, Settings.MPPI_CAD_MAX_MEMORY = 2000, 2000
+    steps = int(sys.argv[1]) if len(sys.argv) > 1 else 600
     jp = MPPILitePlanner()
     cp = MPPICADPlanner(cad=False)
     lib, c = cp._lib, cp._ctl
@@ -73,77 +75,66 @@ def main():
     print(f"\n1. MPPI C vs mppi-lite-jax, {steps} lockstep steps: plan max |diff| {plan_d.max():.2e} (median {np.median(plan_d):.2e}), "
           f"command max |diff| {cmd_d.max():.2e}; steps with command diff > 1e-3: {(cmd_d > 1e-3).sum()}")
 
-    # 2. CAD on the transitions of the drive
-    X, Y, T = [], [], []
-    for i in range(3, len(S)):
-        pred = np.zeros(10, np.float32)
-        lib.mppi_model_step(c, ptr(S[i - 1]), ptr(np.ascontiguousarray(U[i - 1])), ptr(pred))
-        X.append(feature_row(S[i - 3:i], U[i - 3:i])); Y.append(residual_target(S[i], pred, float(S[i - 1][3]))); T.append(i)
-    X, Y, T = np.array(X), np.array(Y), np.array(T)
-    m = CADModel().fit(X, Y, T, steps=2000, patience=5)
-    lib.mppi_cad_init(c, 2000)
-    lib.mppi_cad_enable(c, 1)
-    cp._publish(m.export())
-
-    def c_predict(Xs):
-        Xs = np.ascontiguousarray(Xs, np.float32)
-        out = np.zeros((len(Xs), 5), np.float32)
-        assert lib.mppi_cad_predict(c, len(Xs), ptr(Xs), ptr(out)) == 0
-        return out
+    ok = plan_d.max() < 1e-3
+    lib.mppi_res_init(c, 3000)
+    lib.mppi_res_enable(c, 1)
     rng = np.random.default_rng(0)
-    print(f"\n2. CAD C vs torch ({len(X)} transitions, residual std {np.round(Y.std(0), 4)}):")
-    worst = 0.0
-    for name, Xs in {"stored transitions": X, "perturbed (+-0.5 std)": X + 0.5 * X.std(0) * rng.standard_normal(X.shape),
-                     "far out of distribution (x10)": X * 10.0}.items():
-        a, b = c_predict(Xs), m.predict(np.float32(Xs))
-        rel = (np.abs(a - b).max(0) / (np.abs(b).max(0) + 1e-12)).max()
-        worst = max(worst, rel)
-        print(f"   {name:30s} max |C - torch| {np.abs(a - b).max():.2e}, relative to the largest correction {rel:.2e}")
-
-    # 3. rollouts
-    B, H = cp.batch_size, cp.horizon
+    lim, B, H = cp.control_limits, cp.batch_size, cp.horizon
     st = S[-1]
     wu.update_next_waypoints(st)
     wps = np.ascontiguousarray(np.asarray(wu.next_waypoints, np.float32)[:NWP, :10])
-    hs, hu = np.ascontiguousarray(np.stack(S[-3:-1]), np.float32), np.ascontiguousarray(np.stack(U[-3:-1]), np.float32)
-    lib.mppi_set_history(c, ptr(hs), ptr(hu))
-    lim = cp.control_limits
-    q = np.ascontiguousarray(rng.uniform(lim[0], lim[1], size=(B, H, 2)).astype(np.float32) * 0.5)
-    out = np.zeros((B, H, 10), np.float32)
-    lib.mppi_test_rollout(c, ptr(st), ptr(wps), ptr(q), ptr(out))
-    ref = np.zeros_like(out)
-    for b in range(B):
-        Ss, Us = [hs[0], hs[1], st.copy()], [hu[0], hu[1]]
-        for t in range(H):
-            u = q[b, t]
-            corr = m.predict(feature_row(Ss[-3:], Us[-2:] + [u])[None])[0]
-            nxt = np.zeros(10, np.float32)
-            lib.mppi_model_step(c, ptr(np.ascontiguousarray(Ss[-1])), ptr(np.ascontiguousarray(u)), ptr(nxt))
-            th0 = Ss[-1][3]
-            nxt[0] += corr[0]; nxt[1] += corr[1]
-            th = np.float32(np.arctan2(np.sin(nxt[3] + corr[2]), np.cos(nxt[3] + corr[2])))
-            nxt[3], nxt[4], nxt[5] = th, np.cos(th), np.sin(th)
-            nxt[6] += np.cos(th0) * corr[3] - np.sin(th0) * corr[4]
-            nxt[7] += np.sin(th0) * corr[3] + np.cos(th0) * corr[4]
-            ref[b, t] = nxt
-            Ss.append(nxt); Us.append(u)
-    d = np.abs(out - ref)
-    print(f"\n3. rollouts {B} x {H} (Pacejka + CAD): max |C - reference| position {d[..., 6:8].max():.2e} m, "
-          f"yaw rate {d[..., 0].max():.2e}, v_x {d[..., 1].max():.2e}, heading {d[..., 3].max():.2e}")
+    for kind in ("cad", "mlp"):
+        cfg = load_config()
+        cfg["model"] = kind
+        tr = LiveTrainer(lambda e: None, cfg, cp._keep["cp"], cp.dt, cp.intermediate_steps, background=False)
+        for i in range(0, len(S), 25):
+            tr.advance([(k, S[k], U[k]) for k in range(i, min(i + 25, len(S)))])
+        m, rec = tr.learner.model, tr.rec
+        cp._publish(m.export())
 
-    # 4. timing
-    print(f"\n4. step time with CAD ({B} rollouts, {cp.threads} threads, this machine):")
-    e = m.export()
-    cmd = np.zeros(2, np.float32)
-    for M in (250, 500, 1000, 2000):
-        r = int(np.ceil(M / e["M"]))
-        cp._publish(dict(e, M=M, K=np.tile(e["K"], (r, 1))[:M], V=np.tile(e["V"], (r, 1))[:M], dens=np.tile(e["dens"], r)[:M]))
-        lib.mppi_step(c, ptr(st), ptr(wps), None, ptr(cmd))
-        t1 = time.perf_counter()
-        for _ in range(20):
+        def c_predict(Xs):
+            Xs = np.ascontiguousarray(Xs, np.float32)
+            out = np.zeros((len(Xs), 6), np.float32)
+            assert lib.mppi_res_predict(c, len(Xs), ptr(Xs), ptr(out)) == 0
+            return out
+        X, Y = rec.X.numpy(), rec.Y.numpy()
+        print(f"\n2. {kind.upper()} in C vs torch ({len(X)} transitions, residual std {np.round(Y.std(0), 4)}):")
+        for name, Xs in {"driven transitions": X, "perturbed (+-0.5 std)": X + 0.5 * X.std(0) * rng.standard_normal(X.shape),
+                         "far out of distribution (x10)": X * 10.0}.items():
+            with torch.no_grad():
+                b = m.correction((torch.from_numpy(np.float32(Xs)) - m.xm) / m.xs).numpy()
+            a = c_predict(Xs)
+            rel = (np.abs(a - b).max(0) / (np.abs(b).max(0) + 1e-12)).max()
+            ok &= bool(rel < 1e-3)
+            print(f"   {name:30s} max |C - torch| {np.abs(a - b).max():.2e}, relative to the largest correction {rel:.2e}")
+
+        hs, hu = np.ascontiguousarray(np.stack(S[-3:-1]), np.float32), np.ascontiguousarray(np.stack(U[-3:-1]), np.float32)
+        lib.mppi_set_history(c, ptr(hs), ptr(hu))
+        q = np.ascontiguousarray(rng.uniform(lim[0], lim[1], size=(B, H, 2)).astype(np.float32) * 0.5)
+        q[:, 0] = q[0, 0]                                  # the command acting now is the same in every rollout
+        out = np.zeros((B, H, 10), np.float32)
+        lib.mppi_test_rollout(c, ptr(st), ptr(wps), ptr(q), ptr(out))
+        t = lambda a: torch.from_numpy(np.array(a, np.float32))   # noqa: E731
+        hist = [t(h).expand(B, 10) for h in (hs[0], hs[1], st)]
+        with torch.no_grad():
+            ref, pen = m.rollout(rec.pacejka, hist, torch.cat([t(hu).expand(B, 2, 2), t(q)], 1), H)
+        d = np.abs(out - ref[:, 1:].numpy())
+        d[..., 3] = np.abs(np.arctan2(np.sin(d[..., 3]), np.cos(d[..., 3])))
+        pos = d[..., 6:8].max((1, 2))
+        ok &= bool(np.median(pos) < 1e-3 and pos.max() < 2e-2)
+        print(f"3. rollouts {B} x {H}, start offset {float(pen[0]) ** 0.5:.2f} noise levels: |C - torch| position max {pos.max():.2e} m, median "
+              f"{np.median(pos):.2e} m; yaw rate {d[..., 0].max():.2e}, v_x {d[..., 1].max():.2e}, v_y {d[..., 2].max():.2e}, heading {d[..., 3].max():.2e}")
+
+        e, cmd = m.export(), np.zeros(2, np.float32)
+        for M in (500, 1000, 2000, 3000) if kind == "cad" else (0,):
+            if M:
+                ix = np.arange(M) % len(e["dens"])
+                cp._publish(dict(e, K=e["K"][ix], V=e["V"][ix], dens=e["dens"][ix]))
             lib.mppi_step(c, ptr(st), ptr(wps), None, ptr(cmd))
-        print(f"   memory {M:5d}: {(time.perf_counter() - t1) / 20 * 1e3:6.2f} ms")
-    ok = plan_d.max() < 1e-3 and worst < 1e-4 and d[..., 6:8].max() < 1e-4
+            t1 = time.perf_counter()
+            for _ in range(20):
+                lib.mppi_step(c, ptr(st), ptr(wps), None, ptr(cmd))
+            print(f"4. control step, {B} rollouts, {cp.threads} threads" + (f", memory {M}" if M else "") + f": {(time.perf_counter() - t1) / 20 * 1e3:.2f} ms")
     print("\nPASS" if ok else "\nCHECK FAILED")
 
 

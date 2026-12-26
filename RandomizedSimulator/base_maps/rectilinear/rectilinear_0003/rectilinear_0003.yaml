@@ -1,0 +1,13 @@
+image: rectilinear_0003.png
+resolution: 0.05
+origin:
+- -3.5
+- -3.5
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 1.3453211156293463
+  - -0.9964468946787307
+  - -0.023186257406270082

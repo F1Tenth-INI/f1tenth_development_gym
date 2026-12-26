@@ -1,0 +1,50 @@
+{
+ "params": {
+  "kinds": [
+   "chicane",
+   "hairpin",
+   "corner",
+   "corner",
+   "corner",
+   "chicane",
+   "hairpin",
+   "corner"
+  ],
+  "n": 8
+ },
+ "source": "pieces",
+ "name": "pieces_0007",
+ "descriptors": {
+  "length": 100.23174061365664,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.0999999999999996,
+  "width_max": 8.19,
+  "width_cv": 0.25179891842359564,
+  "L_over_W": 47.72940029221745,
+  "hairpin_frac": 0.06786427145708583,
+  "corner_frac": 0.2934131736526946,
+  "n_corners": 12,
+  "longest_straight_frac": 0.15469061876247506,
+  "turning": 1.8706867201077297,
+  "polar_multi": 0.005555555555555556,
+  "open_frac": 0.00998003992015968,
+  "asym": 0.040452428476380586,
+  "aspect": 1.4861404792590334,
+  "min_radius_over_W": 0.40563310003653036
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8008649945259094,
+   "max_dev": 0.07149528088295466,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 1154594936,
+ "obstacles": []
+}

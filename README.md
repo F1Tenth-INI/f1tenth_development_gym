@@ -1,5 +1,7 @@
 [![CI](https://github.com/F1Tenth-INI/f1tenth_development_gym/actions/workflows/ci.yml/badge.svg)](https://github.com/F1Tenth-INI/f1tenth_development_gym/actions/workflows/ci.yml)
 
+> **Branch `emilio-bachelor-final`:** live-learned dynamics models (CAD, MLP), random map generator, disturbed car model, and the scripts behind the thesis figures. Start with [README_BACHELOR_THESIS.md](README_BACHELOR_THESIS.md).
+
 F1TENTH development gym: physics simulation, classical controllers (MPC, Pure Pursuit, …), neural predictors (SI Toolkit), and reinforcement learning (TrainingLite). The same car-driver abstraction runs in sim and on the physical car via the ROS bridge.
 
 **Contents:** [Setup](#setup) · [Run](#run) · [Architecture & Observations](#architecture) · [Car Models](#car-models) · [Develop](#develop) · [SI Toolkit](#si-toolkit) · [TrainingLite / RL](#traininglite) · [RaceTuner](#racetuner)

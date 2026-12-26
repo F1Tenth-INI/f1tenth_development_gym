@@ -1,0 +1,13 @@
+image: compact_0004.png
+resolution: 0.05
+origin:
+- -7.623885925149176
+- -7.355941449792976
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 4.803275940478094
+  - 1.8773903493390602
+  - 1.9519854876645306

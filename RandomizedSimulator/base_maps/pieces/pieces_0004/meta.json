@@ -1,0 +1,51 @@
+{
+ "params": {
+  "kinds": [
+   "hairpin",
+   "hairpin",
+   "corner",
+   "corner",
+   "hairpin",
+   "corner",
+   "sweeper",
+   "s",
+   "sweeper"
+  ],
+  "n": 9
+ },
+ "source": "pieces",
+ "name": "pieces_0004",
+ "descriptors": {
+  "length": 127.58821034646827,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.065,
+  "width_max": 2.135,
+  "width_cv": 0.005770622061774207,
+  "L_over_W": 60.75629064117537,
+  "hairpin_frac": 0.07210031347962383,
+  "corner_frac": 0.30407523510971785,
+  "n_corners": 7,
+  "longest_straight_frac": 0.3510971786833856,
+  "turning": 2.027248462528167,
+  "polar_multi": 0.05,
+  "open_frac": 0.0,
+  "asym": 0.010188087774294688,
+  "aspect": 2.7362360628419817,
+  "min_radius_over_W": 0.5313172185162705
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8215800523757935,
+   "max_dev": 0.05817481965315712,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 2597090131,
+ "obstacles": []
+}

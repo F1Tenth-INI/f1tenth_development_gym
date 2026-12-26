@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "track_generator/external/race_stack/stack_master/maps/baku",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "baku",
+ "source": "real",
+ "name": "real_baku",
+ "descriptors": {
+  "length": 122.48481650720144,
+  "width_median": 2.520000037550926,
+  "width_min": 1.08500001616776,
+  "width_p10": 2.2050000328570603,
+  "width_max": 6.265000093355774,
+  "width_cv": 0.1464836197448946,
+  "L_over_W": 48.605085191283926,
+  "hairpin_frac": 0.15836734693877552,
+  "corner_frac": 0.5861224489795919,
+  "n_corners": 10,
+  "longest_straight_frac": 0.03183673469387755,
+  "turning": 3.6103769727320056,
+  "polar_multi": 0.9361111111111111,
+  "open_frac": 0.0032653061224489797,
+  "asym": 0.017834467120181417,
+  "aspect": 1.4210966699971295,
+  "min_radius_over_W": 0.42190040161628134
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.34232500195503235,
+   "max_dev": 0.06561737218608127,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

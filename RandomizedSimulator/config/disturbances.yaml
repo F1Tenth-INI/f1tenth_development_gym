@@ -1,0 +1,183 @@
+# How the simulated car differs from the car that the controller is told (vehicle_model/disturbances.py). Configuration of the thesis.
+#
+# Every group is switched on per episode with probability p and then draws its own parameters:
+#   [lo, hi]           uniform in this range; keys listed under `log` are drawn log-uniformly
+#   p: 0.0 / p: 1.0    group always off / always on
+# More or less noise: widen or narrow the ranges, or change p. A new file can be passed to load_spec(path).
+#
+# The ranges are centred on a fit of this model to the recording of the physical car of 2026-11-16 (identification/) with a margin of
+# about 8 %; groups that this recording does not determine have small ranges set by hand. Comments behind the entries: where a value comes
+# from (p1, p3, p10, p30 = fits with increasing pull towards the told car; v1 .. v10 = earlier versions of this file, not included).
+# How large each group's effect is: python -m RandomizedSimulator.vehicle_model.check OUT.png strength
+
+mu_expected: [0.35, 1.3]   # friction of the scenario; told to the controller
+
+groups:
+  car_base:                # the told car: a realistic F1TENTH-class car (else the car file)
+    p: 0.0                 # 2026-11-16: only our car (the identified Yokomo); its real deviations are car_params
+    uniform:
+      wheelbase: [0.22, 0.30]          # [m]  (Yokomo 0.25)
+      cog_rear_share: [0.42, 0.58]     # lr / wheelbase
+      length_over_wheelbase: [1.35, 1.65]   # (Yokomo 1.52)
+      width: [0.20, 0.28]              # [m]  (Yokomo 0.25)
+      m: [2.2, 4.0]                    # [kg] (Yokomo 2.9)
+      h: [0.04, 0.08]                  # [m]
+      C_f: [0.9, 1.6]
+      C_r: [0.9, 1.6]
+      E_f: [-0.3, 0.2]
+      E_r: [-0.3, 0.2]
+      min_turn_radius: [0.30, 1.0]     # [m] rear axle, kinematic; sets s_max = atan(wheelbase / R). The real Yokomo's
+                                       # effective lock is 0.25 rad (sysid) -> ~1.0 m; it drives IPZ50 (line radius 0.93 m)
+      v_max: [8.0, 18.0]               # [m/s]
+      v_switch: [5.0, 10.0]            # [m/s]
+      curve_resistance_factor: [0.0, 0.4]
+      steering_multiplier: [0.9, 1.7]
+      delay: [0.02, 0.12]              # [s] measured control delay
+    log_uniform:
+      inertia_factor: [0.4, 1.6]       # I_z = factor * m (length^2 + width^2) / 12
+      B_f: [3.5, 10.0]
+      B_r: [3.5, 10.0]
+      servo_p: [8.0, 35.0]
+      sv_max: [2.5, 6.0]               # [rad/s]
+      a_max: [4.0, 12.0]               # [m/s^2]
+      c_rr: [0.02, 0.15]
+      accel_multiplier: [0.8, 2.2]
+      brake_multiplier: [1.0, 7.0]
+
+  car_params:              # the real car differs from what is told (log-uniform factors)
+    p: 0.99
+    factors:
+      mu: [0.93, 1.1]  # v6: p30 1.018 +-~8 %
+      m: [0.97, 1.03]      # weighed; battery / mounts change it by tens of grams
+      I_z: [0.95, 1.2]  # v6: p30 1.071 +-~8 %
+      h: [0.85, 1.18]
+      B_f: [0.8, 1.0]  # v6: p30 0.901 +-~8 %
+      B_r: [0.78, 0.95]  # v6: p30 0.865 +-~8 %
+      C_f: [1.15, 1.35]  # v6: p30 1.042 abs +-~8 %
+      C_r: [0.88, 0.99]  # v6: p30 1.652 abs +-~8 %
+      D_f: [0.97, 1.03]  # v6: p30 - +-~8 %
+      D_r: [1.1, 1.26]  # v6: p30 1.182 +-~8 %
+      servo_p: [1.15, 1.5]  # v6: p30 1.324 +-~8 %
+      sv_max: [0.85, 1.2]
+      s_max: [0.97, 1.02]  # lock measured to ~1 deg
+      a_max: [0.95, 1.15]  # v6: p30 1.07 +-~8 %
+      v_switch: [0.85, 1.15]
+      c_rr: [0.93, 1.15]  # v6: p30 1.036 +-~8 %
+      accel_multiplier: [1.05, 1.25]  # v6: p30 1.153 +-~8 %
+      brake_multiplier: [0.87, 1.05]  # v6: p30 0.957 +-~8 %
+      steering_multiplier: [0.83, 0.95]  # v6: p30 0.886 +-~8 %
+    offsets:
+      E_f: [-0.1, 0.1]
+      E_r: [-0.1, 0.1]
+      curve_resistance_factor: [0.15, 0.24]  # v6: p30 0.194
+    cog_shift: [-0.04, 0.04]  # fraction of the wheelbase (+-1 cm), + = towards the front axle
+
+  blend:                   # where the model switches from kinematic to dynamic
+    p: 0.5
+    speed: [1.2, 1.5]  # v6: p30 1.355
+
+  delay:                   # replaces the gym's CONTROL_DELAY; the told delay is car_base.delay
+    p: 1.0                 # off: actual delay = told delay
+    offset: [-0.035, -0.01]  # v6: [s] actual - told 0.08; p30 0.057 s
+    accel_minus_steer: [-0.015, 0.015]  # v6: p30 -0.001
+    drift: [0.0, 0.01]     # [s] stationary std of a slow drift (OU)
+    drift_tau: [5.0, 60.0] # [s] log-uniform
+    jitter: [0.0, 0.03]    # probability per step that the command arrives one step late
+    drop_prob: [0.0, 0.002] # command lost, previous one kept
+
+  steering:
+    p: 0.85
+    left_right_asymmetry: [-0.04, 0.04]  # v6: p30 -0.003
+    cubic: [-0.1, 0.0]  # v6: p30 -0.049
+    offset: [-0.006, 0.006]  # v6: [rad] p30 0.002
+    backlash: [0.0, 0.01]  # [rad]
+    deadband: [0.0, 0.005]  # [rad] added to steering_diff_low
+    trim_drift: [0.0, 0.004]  # [rad] stationary std of a slow trim drift (OU)
+    trim_tau: [10.0, 100.0]   # [s] log-uniform
+    p_second_order: 0.5    # else the gym's first-order P servo
+    omega: [15.0, 50.0]    # [rad/s] log-uniform
+    zeta: [0.5, 1.2]
+
+  command_noise:           # short-correlated noise at the actuators (servo hunting, ESC current ripple); 2-D OU
+    p: 0.85
+    steer_std: [0.0, 0.003]    # [rad] stationary std
+    accel_std: [0.0, 0.08]     # [m/s^2]
+    steer_tau: [0.02, 0.1]     # [s] log-uniform correlation time
+    accel_tau: [0.02, 0.1]     # [s] log-uniform
+    correlation: [-0.5, 0.5]   # correlation of the driving noises (steering vs acceleration)
+
+  quantisation:            # command resolution (servo PWM, ESC); not visible in our logged commands
+    p: 0.5
+    steer: [0.0, 0.004]    # [rad] step
+    accel: [0.0, 0.05]     # [m/s^2] step
+
+  servo_load:              # aligning torque under cornering load (load = |v_x r| / (mu g), 0..1)
+    p: 0.6
+    rate_loss: [0.0, 0.1]  # servo rate and gain x (1 - rate_loss * load)
+    angle_loss: [0.0, 0.02] # wheel angle target x (1 - angle_loss * load)
+
+  servo_battery:           # servo powered from the battery: slower at low voltage (0 = regulated supply)
+    p: 0.5
+    coupling: [0.0, 0.5]   # servo rate and gain x (1 - coupling * (1 - battery level))
+
+  drive:
+    p: 0.95
+    deadzone: [0.0, 0.035]  # v10 (centred on the car): p30 0.017, v6box 0.004 (v9: [0, 0.06])
+                           #  car_params.c_rr); capped at 0.4, was 1.0]
+    tau: [0.0, 0.012]  # v10: [s] p30 0.0, v6box 0.006 (v9: [0, 0.03])
+    reverse_gain: [0.4, 1.0]  # gain when accelerating backwards (reverse gear) vs braking
+    p_back_emf: 0.6
+    v_noload_over_v_max: [1.2, 2.5]  # drive force falls linearly to zero at this speed (times battery)
+
+  battery:                 # gain on drive force and no-load speed
+    p: 0.0   # v9: stays off: with it alone a predictive controller collides more after its freeze (battery 0.29, slope 0.44 vs 0.20 /lap)
+    level: [0.92, 1.02]    # at episode start (raced charged; 2S LiPo sags ~10 % when empty)
+    drain_per_s: [0.0, 0.0005]  # up to -5 % per 100 s
+    sag: [0.0, 0.08]       # extra drop at full current
+
+  motor_heat:              # motor warms with current^2 over minutes: less torque per amp
+    p: 0.5
+    gain_loss: [0.0, 0.1]  # drive gain x (1 - gain_loss * heat), heat -> mean (a / a_max)^2
+    tau: [60.0, 600.0]     # [s] log-uniform thermal time constant
+
+  friction_drift:          # v8: mu(t) = mu * exp(OU + drop (exp(-t / drop_tau) - 1/2)): starts grippier, settles lower, then only a small zero-mean wander; bounded
+    p: 1.0   # v8: on again (measured on the real car in the session fits; v7 had it off)
+    sigma: [0.0, 0.02]     # stationary std of log mu [30 s blocks: ~3-5 %]
+    tau: [10.0, 100.0]     # [s] log-uniform
+    drop: [-0.03, 0.15]    # total log change start -> end (+ = grip falls, dust; - = rises a little) [fit 2026_01_16: -1.6 %/100 s over 17 min, ~-15 % in a session]
+    drop_tau: [60.0, 600.0]  # [s] log-uniform: how fast it settles
+
+  friction_patches:        # discrete patches with sharp edges; uniform floor elsewhere
+    p: 0.5
+    count: [1, 8]          # integer, at most model.N_PATCHES
+    factor: [0.95, 1.05]    # mu inside / mu outside, log-uniform (dust, other tile, tape)
+    half_size: [0.3, 3.0]  # [m] log-uniform
+    aspect: [1.0, 4.0]     # log-uniform; long strips are tiles / tape lines
+    p_rectangle: 0.5       # else ellipse
+    off_track_std: 0.3     # [m] centre scatter around a track point
+    area: [-15.0, 15.0]    # [m] centres uniform in this square when no track points are given
+
+  residual:                # unmodelled accelerations: small random tanh network of (state, action), fixed per episode
+    p: 0.7
+    ax: [0.0, 0.08]        # [m/s^2] output bound (not identified; the fitted parameters explain the bag to ~0.3 m / 1 s incl. sensor noise)
+    ay: [0.0, 0.08]        # [m/s^2]
+    yaw: [0.0, 0.15]        # [rad/s^2]
+
+  bumps:                   # floor seams, cables: sudden lateral velocity and yaw rate kicks
+    p: 0.4
+    rate: [0.0, 0.1]       # [1/s]
+    size: [0.0, 0.01]      # [m/s] std of the lateral kick; yaw kick = 3x in rad/s
+
+  slope:
+    p: 0.0   # v9: stays off: with it alone a predictive controller collides more after its freeze (battery 0.29, slope 0.44 vs 0.20 /lap)
+    angle: [0.0, 0.005]    # [rad] floor tilt, random direction
+
+  command_filter:          # gym_bridge low-passes both commands before sending (control_lowpass_alpha)
+    p: 0.0   # v8: off. On (alpha 0.5) a predictive controller collides 0.41/lap after its freeze vs 0.11 without:
+             # the bag fit (identification/fit_real3.py) has no filter, so its fitted delays already contain the filter lag
+    alpha: [0.5, 0.5]      # weight of the new command per 40 ms step [0.3 hard-coded until 2026-11, default 0.5 now]
+
+  tyre_warmup:             # friction rises after the start and levels off: log mu += gain (1 - exp(-t / tau))
+    p: 0.3   # v8: on again as before v7 (measured in 1 of the sessions)
+    gain: [0.0, 0.2]       # [2026_01_12: +18 % within 150 s; other sessions flat]
+    tau: [30.0, 200.0]     # [s] log-uniform

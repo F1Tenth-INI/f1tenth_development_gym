@@ -1,0 +1,13 @@
+image: claude_hourglass.png
+resolution: 0.05
+origin:
+- 0.0
+- 0.0
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 33.24950258695751
+  - 18.70686984013594
+  - 3.0646500274496487

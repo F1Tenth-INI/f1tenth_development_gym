@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/monaco.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "monaco",
+ "source": "claude",
+ "name": "claude_monaco",
+ "descriptors": {
+  "length": 89.22948209152779,
+  "width_median": 1.1199999999999999,
+  "width_min": 1.1199999999999999,
+  "width_p10": 1.1199999999999999,
+  "width_max": 1.26,
+  "width_cv": 0.03230347359529551,
+  "L_over_W": 79.6691804388641,
+  "hairpin_frac": 0.16461366181410975,
+  "corner_frac": 0.3426651735722284,
+  "n_corners": 18,
+  "longest_straight_frac": 0.26427771556550955,
+  "turning": 4.76408525530736,
+  "polar_multi": 0.05555555555555555,
+  "open_frac": 0.0,
+  "asym": 0.014347704367301244,
+  "aspect": 1.848206415730369,
+  "min_radius_over_W": 0.49124641285682646
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.3216100037097931,
+   "max_dev": 0.10087096957493553,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

@@ -1,0 +1,13 @@
+image: circuit_BrandsHatch_001.png
+resolution: 0.05
+origin:
+- -12.016606318490004
+- -31.55329080384338
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - -0.21127778913863482
+  - -0.08595696600683259
+  - -2.732660015903267

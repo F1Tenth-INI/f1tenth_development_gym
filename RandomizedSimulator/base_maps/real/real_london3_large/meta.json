@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "utilities/maps/london3_large",
+ "seal_m": 0.0,
+ "single_route": false,
+ "orig": "london3_large",
+ "source": "real",
+ "name": "real_london3_large",
+ "descriptors": {
+  "length": 50.90690702483515,
+  "width_median": 1.9250000286847353,
+  "width_min": 1.4350000213831664,
+  "width_p10": 1.5400000229477881,
+  "width_max": 6.195000092312693,
+  "width_cv": 0.3575136061322127,
+  "L_over_W": 26.445146112344485,
+  "hairpin_frac": 0.27897838899803534,
+  "corner_frac": 0.7053045186640472,
+  "n_corners": 9,
+  "longest_straight_frac": 0.07072691552062868,
+  "turning": 2.947091121363145,
+  "polar_multi": 0.09166666666666666,
+  "open_frac": 0.05108055009823183,
+  "asym": 0.10609037328094303,
+  "aspect": 3.636944932593093,
+  "min_radius_over_W": 0.3848927375515122
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5252500176429749,
+   "max_dev": 0.09783217206565006,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

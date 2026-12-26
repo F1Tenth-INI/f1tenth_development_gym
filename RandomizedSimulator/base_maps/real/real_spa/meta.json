@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "track_generator/external/race_stack/stack_master/maps/spa",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "spa",
+ "source": "real",
+ "name": "real_spa",
+ "descriptors": {
+  "length": 110.86971217910444,
+  "width_median": 1.5400000229477881,
+  "width_min": 1.5050000224262474,
+  "width_p10": 1.5400000229477881,
+  "width_max": 4.830000071972608,
+  "width_cv": 0.17939981966837182,
+  "L_over_W": 71.99331852403702,
+  "hairpin_frac": 0.09828674481514878,
+  "corner_frac": 0.48151487826871053,
+  "n_corners": 11,
+  "longest_straight_frac": 0.04959422903516681,
+  "turning": 4.589595155839806,
+  "polar_multi": 0.55,
+  "open_frac": 0.009918845807033363,
+  "asym": 0.03328141650954995,
+  "aspect": 1.1511352896483142,
+  "min_radius_over_W": 0.34276160767372077
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5477200150489807,
+   "max_dev": 0.08830787070173332,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

@@ -1,5 +1,5 @@
 /* MPPI in C: mppi-lite-jax (MPPILite/mppi_lite_jax_planner.py: process_observation_jax, the cost function of
- * shared_cost_jax.py and the Pacejka model of car_model_jax.py), vectorized over rollouts; CAD residual: cad.h.
+ * shared_cost_jax.py and the Pacejka model of car_model_jax.py), vectorized over rollouts; residual (CAD or MLP): residual.h.
  *
  * The sampling noise is either passed in (the JAX normals of mppi.py, for the equivalence check) or drawn here
  * with a counter-based hash and Box-Muller (fast; same distribution, other numbers).
@@ -10,7 +10,7 @@
 #include <string.h>
 
 #include "vecmath.h"
-#include "cad.h"
+#include "residual.h"
 
 #define D_STATE 10
 #define HMAX 64
@@ -40,18 +40,18 @@ typedef struct {
     float *display;      /* (ndisplay, H, 10) first rollouts, for the viewer */
     float *optimal;      /* (H, 10) */
     uint32_t seed, counter;
-    Cad cad;                /* CAD residual (cad.h); off until the trainer publishes a model */
-    int cad_mmax;
+    Residual residual;      /* residual of Pacejka (residual.h); off until the trainer publishes a model */
+    int res_mmax;
     float hist_s[2][D_STATE], hist_u[2][2];   /* observed states t-2, t-1 and the commands applied during them */
 } Mppi;
 
-/* the CAD model to use in this step, or NULL (off / not trained yet) */
-static inline const CadModel *cad_current(Mppi *c) {
-    if (!c->cad.live) return NULL;
-    pthread_mutex_lock(&c->cad.lock);
-    if (c->cad.pending) { CadModel *t = c->cad.live; c->cad.live = c->cad.next; c->cad.next = t; c->cad.pending = 0; }
-    pthread_mutex_unlock(&c->cad.lock);
-    return (c->cad.on && c->cad.live->M > 0) ? c->cad.live : NULL;
+/* the residual model to use in this step, or NULL (off / not trained yet) */
+static inline const ResModel *res_current(Mppi *c) {
+    if (!c->residual.live) return NULL;
+    pthread_mutex_lock(&c->residual.lock);
+    if (c->residual.pending) { ResModel *t = c->residual.live; c->residual.live = c->residual.next; c->residual.next = t; c->residual.pending = 0; }
+    pthread_mutex_unlock(&c->residual.lock);
+    return (c->residual.on && c->residual.live->net.nl > 0 && (!c->residual.live->cad || c->residual.live->M > 0)) ? c->residual.live : NULL;
 }
 
 /* one Euler step of the pure Pacejka model (car_dynamics, ODE:pacejka) for LANES states in place */
@@ -138,14 +138,14 @@ VI float wall_dist_lane(const Mppi *c, float X, float Y, float th) {
     return best;
 }
 
-static void rollout_cost_chunk(Mppi *c, int b0, int nb, const float *state, const float *wps, const CadModel *cm) {
+static void rollout_cost_chunk(Mppi *c, int b0, int nb, const float *state, const float hist[2][D_STATE], const float *wps, const ResModel *cm) {
     const int H = c->H;
     float S[D_STATE][LANES], cost[LANES], u0[LANES], u1[LANES], p0[LANES], p1[LANES];
     float P2[D_STATE][LANES], P1[D_STATE][LANES], S0[D_STATE][LANES], U2[2][LANES], U1[2][LANES];
     const float *w = c->w;
     for (int l = 0; l < LANES; l++) { for (int i = 0; i < D_STATE; i++) S[i][l] = state[i]; cost[l] = 0.0f; }
     for (int l = 0; l < LANES; l++) {
-        for (int i = 0; i < D_STATE; i++) { P2[i][l] = c->hist_s[0][i]; P1[i][l] = c->hist_s[1][i]; }
+        for (int i = 0; i < D_STATE; i++) { P2[i][l] = hist[0][i]; P1[i][l] = hist[1][i]; }
         U2[0][l] = c->hist_u[0][0]; U2[1][l] = c->hist_u[0][1]; U1[0][l] = c->hist_u[1][0]; U1[1][l] = c->hist_u[1][1];
     }
     for (int t = 0; t < H; t++) {
@@ -155,16 +155,16 @@ static void rollout_cost_chunk(Mppi *c, int b0, int nb, const float *state, cons
             u0[l] = q[0]; u1[l] = q[1];
             if (t > 0) { p0[l] = q[-2]; p1[l] = q[-1]; }
         }
-        float CC[CAD_NOUT][LANES];
+        float CC[RES_NOUT][LANES];
         if (cm) {
-            float X[CAD_NIN][LANES];
+            float X[RES_NIN][LANES];
             for (int l = 0; l < LANES; l++) {
-                CAD_FEAT(X, 0, P2, l, U2[0][l], U2[1][l]);
-                CAD_FEAT(X, 6, P1, l, U1[0][l], U1[1][l]);
-                CAD_FEAT(X, 12, S, l, u0[l], u1[l]);
+                RES_FEAT(X, 0, P2, l, U2[0][l], U2[1][l]);
+                RES_FEAT(X, 6, P1, l, U1[0][l], U1[1][l]);
+                RES_FEAT(X, 12, S, l, u0[l], u1[l]);
                 for (int i = 0; i < D_STATE; i++) S0[i][l] = S[i][l];
             }
-            cad_predict_lanes(cm, X, CC);
+            res_predict_lanes(cm, X, CC);
         }
         for (int s = 0; s < c->nsub; s++) {
 #pragma omp simd
@@ -172,7 +172,7 @@ static void rollout_cost_chunk(Mppi *c, int b0, int nb, const float *state, cons
         }
         if (cm) {
             for (int l = 0; l < LANES; l++) {
-                cad_apply_lane(S, l, CC, S0[3][l]);
+                res_apply_lane(S, l, CC, S0[3][l]);
                 for (int i = 0; i < D_STATE; i++) { P2[i][l] = P1[i][l]; P1[i][l] = S0[i][l]; }
                 U2[0][l] = U1[0][l]; U2[1][l] = U1[1][l]; U1[0][l] = u0[l]; U1[1][l] = u1[l];
             }
@@ -257,7 +257,7 @@ Mppi *mppi_create(const int *ints, const float *flt, const float *cp, const floa
     return c;
 }
 void mppi_free(Mppi *c) {
-    cad_model_free(c->cad.live); cad_model_free(c->cad.next); if (c->cad.live) pthread_mutex_destroy(&c->cad.lock);
+    res_model_free(c->residual.live); res_model_free(c->residual.next); if (c->residual.live) pthread_mutex_destroy(&c->residual.lock);
     free(c->last_q); free(c->sent); free(c->q); free(c->cost); free(c->display); free(c->optimal); free(c);
 }
 void mppi_reset(Mppi *c) {
@@ -288,12 +288,20 @@ void mppi_step(Mppi *c, const float *state, const float *wps, const float *noise
         for (int t = 0; t < d && t < H; t++) { q[t * 2] = c->sent[t * 2]; q[t * 2 + 1] = c->sent[t * 2 + 1]; }
     }
     free(own);
-    const CadModel *cm = cad_current(c);
+    const ResModel *cm = res_current(c);
+    float start[3][D_STATE];                        /* last three states, corrected by the offset network */
+    memcpy(start[0], c->hist_s, sizeof c->hist_s); memcpy(start[2], state, sizeof start[2]);
+    if (cm) {                                       /* command acting now: first of the delay queue, without delay the warm start */
+        const float u[3][2] = {{c->hist_u[0][0], c->hist_u[0][1]}, {c->hist_u[1][0], c->hist_u[1][1]},
+                               {d > 0 ? c->sent[0] : base[0][0], d > 0 ? c->sent[1] : base[0][1]}};
+        res_correct_start(cm, start, u);
+    }
+    state = start[2];
     int chunks = (B + LANES - 1) / LANES;
 #pragma omp parallel for num_threads(c->threads) schedule(static) if (c->threads > 1 && chunks > 1)
     for (int k = 0; k < chunks; k++) {
         int b0 = k * LANES, nb = B - b0 < LANES ? B - b0 : LANES;
-        rollout_cost_chunk(c, b0, nb, state, (const float *)wps, cm);
+        rollout_cost_chunk(c, b0, nb, state, (const float (*)[D_STATE])start, (const float *)wps, cm);
     }
     float cmin = INFINITY;
     for (int b = 0; b < B; b++) cmin = c->cost[b] < cmin ? c->cost[b] : cmin;
@@ -312,24 +320,24 @@ void mppi_step(Mppi *c, const float *state, const float *wps, const float *noise
     free(wts);
     /* optimal trajectory (display), as mppi_step returns it */
     {
-        float S[D_STATE][LANES], P2[D_STATE][LANES], P1[D_STATE][LANES], S0[D_STATE][LANES], CC[CAD_NOUT][LANES];
+        float S[D_STATE][LANES], P2[D_STATE][LANES], P1[D_STATE][LANES], S0[D_STATE][LANES], CC[RES_NOUT][LANES];
         float U2[2] = {c->hist_u[0][0], c->hist_u[0][1]}, U1[2] = {c->hist_u[1][0], c->hist_u[1][1]};
         for (int l = 0; l < LANES; l++) for (int i = 0; i < D_STATE; i++) {
-            S[i][l] = state[i]; P2[i][l] = c->hist_s[0][i]; P1[i][l] = c->hist_s[1][i];
+            S[i][l] = state[i]; P2[i][l] = start[0][i]; P1[i][l] = start[1][i];
         }
         for (int t = 0; t < H; t++) {
             float a0 = seq[t * 2], a1 = seq[t * 2 + 1];
             if (cm) {
-                float X[CAD_NIN][LANES];
+                float X[RES_NIN][LANES];
                 for (int l = 0; l < LANES; l++) {
-                    CAD_FEAT(X, 0, P2, l, U2[0], U2[1]); CAD_FEAT(X, 6, P1, l, U1[0], U1[1]); CAD_FEAT(X, 12, S, l, a0, a1);
+                    RES_FEAT(X, 0, P2, l, U2[0], U2[1]); RES_FEAT(X, 6, P1, l, U1[0], U1[1]); RES_FEAT(X, 12, S, l, a0, a1);
                     for (int i = 0; i < D_STATE; i++) S0[i][l] = S[i][l];
                 }
-                cad_predict_lanes(cm, X, CC);
+                res_predict_lanes(cm, X, CC);
             }
             for (int s = 0; s < c->nsub; s++) pacejka_lane(S, 0, a0, a1, c->cp, c->dt_sub);
             if (cm) {
-                cad_apply_lane(S, 0, CC, S0[3][0]);
+                res_apply_lane(S, 0, CC, S0[3][0]);
                 for (int i = 0; i < D_STATE; i++) { P2[i][0] = P1[i][0]; P1[i][0] = S0[i][0]; }
                 U2[0] = U1[0]; U2[1] = U1[1]; U1[0] = a0; U1[1] = a1;
             }
@@ -352,38 +360,46 @@ void mppi_test_sync(Mppi *c, const float *last_q, const float *sent) {
 }
 
 
-/* ---------------------------------------------------------------------------------------------------- CAD API */
+/* ----------------------------------------------------------------------------------------------- residual API */
 /* allocate the two model buffers (live / next) for at most mmax memory entries */
-void mppi_cad_init(Mppi *c, int mmax) {
-    if (c->cad.live) return;
-    c->cad_mmax = mmax;
-    c->cad.live = cad_model_alloc(mmax); c->cad.next = cad_model_alloc(mmax);
-    pthread_mutex_init(&c->cad.lock, NULL);
+void mppi_res_init(Mppi *c, int mmax) {
+    if (c->residual.live) return;
+    c->res_mmax = mmax;
+    c->residual.live = res_model_alloc(mmax); c->residual.next = res_model_alloc(mmax);
+    pthread_mutex_init(&c->residual.lock, NULL);
 }
-void mppi_cad_enable(Mppi *c, int on) { c->cad.on = on; }
-/* publish a trained model (any thread); the next mppi_step uses it. ints: M, d, hidden. Returns 0, or -1 if too big */
-int mppi_cad_publish(Mppi *c, const int *ints, float T, const float *W1, const float *b1, const float *W2, const float *b2,
-                     const float *xm, const float *xs, const float *ym, const float *ys,
-                     const float *K, const float *V, const float *dens) {
-    int M = ints[0], d = ints[1], h = ints[2];
-    if (!c->cad.live || M > c->cad_mmax || d != CAD_D || h > CAD_HMAX) return -1;
-    pthread_mutex_lock(&c->cad.lock);
-    CadModel *m = c->cad.next;
-    m->M = M; m->d = d; m->h = h; m->T = T;
-    for (int j = 0; j < h; j++) memcpy(m->W1 + j * CAD_NIN, W1 + j * CAD_NIN, CAD_NIN * 4);
-    memcpy(m->b1, b1, h * 4);
-    for (int k = 0; k < d; k++) memcpy(m->W2 + k * CAD_HMAX, W2 + k * h, h * 4);
-    memcpy(m->b2, b2, d * 4);
-    memcpy(m->xm, xm, CAD_NIN * 4); memcpy(m->xs, xs, CAD_NIN * 4);
-    memcpy(m->ym, ym, CAD_NOUT * 4); memcpy(m->ys, ys, CAD_NOUT * 4);
-    memcpy(m->K, K, (size_t)M * d * 4); memcpy(m->V, V, (size_t)M * CAD_NOUT * 4); memcpy(m->dens, dens, (size_t)M * 4);
-    for (int o = 0; o < CAD_NOUT; o++) {           /* plain mean of the tokens (networks: shift = tokens.mean(0)) */
-        float acc = 0.0f;
-        for (int i = 0; i < M; i++) acc += V[(size_t)i * CAD_NOUT + o];
-        m->vshift[o] = M > 0 ? acc / (float)M : 0.0f;
+void mppi_res_enable(Mppi *c, int on) { c->residual.on = on; }
+/* publish a trained model (any thread); the next mppi_step uses it. ints: cad (1) or MLP (0), M, layers of the network, layers of the
+ * offset network (0: none), then the layer sizes of both. scales: T, omax, noise[6], xm[18], xs[18], ys[6]. Returns 0, or -1 if it does
+ * not fit. */
+int mppi_res_publish(Mppi *c, const int *ints, const float *scales, const float *net, const float *off, const float *K,
+                     const float *V, const float *dens) {
+    const int cad = ints[0], M = cad ? ints[1] : 0, nl = ints[2], no = ints[3];
+    if (!c->residual.live || M > c->res_mmax || nl < 1 || ints[4] != RES_NIN || ints[4 + nl] != (cad ? CAD_D : RES_NOUT)) return -1;
+    if (no && (ints[5 + nl] != RES_NIN || ints[5 + nl + no] != RES_NOUT)) return -1;
+    pthread_mutex_lock(&c->residual.lock);
+    ResModel *m = c->residual.next;
+    c->residual.pending = 0;
+    if (net_set(&m->net, nl, ints + 4, net) < 0 || (no && net_set(&m->off, no, ints + 5 + nl, off) < 0)) {
+        pthread_mutex_unlock(&c->residual.lock);
+        return -1;
     }
-    c->cad.pending = 1;
-    pthread_mutex_unlock(&c->cad.lock);
+    if (!no) net_free(&m->off);
+    m->cad = cad; m->M = M;
+    const float *p = scales;
+    m->T = *p++; m->omax = *p++;
+    memcpy(m->noise, p, sizeof m->noise); p += RES_NOUT;
+    memcpy(m->xm, p, sizeof m->xm); p += RES_NIN;
+    memcpy(m->xs, p, sizeof m->xs); p += RES_NIN;
+    memcpy(m->ys, p, sizeof m->ys);
+    if (M) { memcpy(m->K, K, (size_t)M * CAD_D * 4); memcpy(m->V, V, (size_t)M * RES_NOUT * 4); memcpy(m->dens, dens, (size_t)M * 4); }
+    for (int o = 0; o < RES_NOUT; o++) {
+        double acc = 0.0;
+        for (int i = 0; i < M; i++) acc += V[(size_t)i * RES_NOUT + o];
+        m->vshift[o] = M > 0 ? (float)(acc / M) : 0.0f;
+    }
+    c->residual.pending = 1;
+    pthread_mutex_unlock(&c->residual.lock);
     return 0;
 }
 /* observed states t-2, t-1 (2, 10) and the commands applied during them (2, 2), before mppi_step */
@@ -397,15 +413,15 @@ void mppi_model_step(Mppi *c, const float *state, const float *u, float *out) {
     for (int s = 0; s < c->nsub; s++) pacejka_lane(S, 0, u[0], u[1], c->cp, c->dt_sub);
     for (int i = 0; i < D_STATE; i++) out[i] = S[i][0];
 }
-/* checks: CAD corrections for N raw feature rows X (N, 18) -> out (N, 5), with the current model */
-int mppi_cad_predict(Mppi *c, int N, const float *X, float *out) {
-    const CadModel *cm = cad_current(c);
+/* checks: corrections for N raw input rows X (N, 18) -> out (N, 6), with the current model */
+int mppi_res_predict(Mppi *c, int N, const float *X, float *out) {
+    const ResModel *cm = res_current(c);
     if (!cm) return -1;
     for (int b0 = 0; b0 < N; b0 += LANES) {
-        float Xl[CAD_NIN][LANES], C[CAD_NOUT][LANES];
-        for (int l = 0; l < LANES; l++) { int r = b0 + l < N ? b0 + l : N - 1; for (int i = 0; i < CAD_NIN; i++) Xl[i][l] = X[(size_t)r * CAD_NIN + i]; }
-        cad_predict_lanes(cm, Xl, C);
-        for (int l = 0; l < LANES && b0 + l < N; l++) for (int o = 0; o < CAD_NOUT; o++) out[(size_t)(b0 + l) * CAD_NOUT + o] = C[o][l];
+        float Xl[RES_NIN][LANES], C[RES_NOUT][LANES];
+        for (int l = 0; l < LANES; l++) { int r = b0 + l < N ? b0 + l : N - 1; for (int i = 0; i < RES_NIN; i++) Xl[i][l] = X[(size_t)r * RES_NIN + i]; }
+        res_predict_lanes(cm, Xl, C);
+        for (int l = 0; l < LANES && b0 + l < N; l++) for (int o = 0; o < RES_NOUT; o++) out[(size_t)(b0 + l) * RES_NOUT + o] = C[o][l];
     }
     return 0;
 }
@@ -414,7 +430,14 @@ void mppi_test_rollout(Mppi *c, const float *state, const float *wps, const floa
     float *disp = c->display; int nd = c->ndisplay;
     memcpy(c->q, q, sizeof(float) * (size_t)c->B * c->H * 2);
     c->display = out; c->ndisplay = c->B;
-    const CadModel *cm = cad_current(c);
-    for (int b0 = 0; b0 < c->B; b0 += LANES) rollout_cost_chunk(c, b0, c->B - b0 < LANES ? c->B - b0 : LANES, state, wps, cm);
+    const ResModel *cm = res_current(c);
+    float start[3][D_STATE];
+    memcpy(start[0], c->hist_s, sizeof c->hist_s); memcpy(start[2], state, sizeof start[2]);
+    if (cm) {
+        const float u[3][2] = {{c->hist_u[0][0], c->hist_u[0][1]}, {c->hist_u[1][0], c->hist_u[1][1]}, {q[0], q[1]}};
+        res_correct_start(cm, start, u);
+    }
+    for (int b0 = 0; b0 < c->B; b0 += LANES)
+        rollout_cost_chunk(c, b0, c->B - b0 < LANES ? c->B - b0 : LANES, start[2], (const float (*)[D_STATE])start, wps, cm);
     c->display = disp; c->ndisplay = nd;
 }

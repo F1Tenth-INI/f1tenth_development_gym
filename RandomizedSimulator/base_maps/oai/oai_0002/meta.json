@@ -1,0 +1,42 @@
+{
+ "params": {
+  "checkpoints": 14,
+  "rad_low": 0.5120238443250368,
+  "turn_rate": 0.5800259278457391
+ },
+ "source": "oai",
+ "name": "oai_0002",
+ "descriptors": {
+  "length": 90.87152882407437,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.0999999999999996,
+  "width_max": 2.205,
+  "width_cv": 0.008084227790637976,
+  "L_over_W": 43.272156582892556,
+  "hairpin_frac": 0.056105610561056105,
+  "corner_frac": 0.29592959295929594,
+  "n_corners": 10,
+  "longest_straight_frac": 0.12321232123212322,
+  "turning": 1.5302007977932341,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.00892922625595894,
+  "aspect": 1.6488277911780909,
+  "min_radius_over_W": 0.5087916847414323
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.811750054359436,
+   "max_dev": 0.06448300651831264,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 150917237,
+ "obstacles": []
+}

@@ -1,0 +1,43 @@
+{
+ "params": {
+  "n": 4,
+  "noise": 0.7218111071438155,
+  "aspect": 2.4257651435899987,
+  "width_frac": 0.18966173522859875
+ },
+ "source": "spline",
+ "name": "spline_0003",
+ "descriptors": {
+  "length": 111.9247829674186,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.065,
+  "width_max": 2.135,
+  "width_cv": 0.006892805168199756,
+  "L_over_W": 53.29751569877076,
+  "hairpin_frac": 0.01519213583556747,
+  "corner_frac": 0.13136729222520108,
+  "n_corners": 2,
+  "longest_straight_frac": 0.2752457551385165,
+  "turning": 1.0194182508873983,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.008668453976764984,
+  "aspect": 2.2435778974534664,
+  "min_radius_over_W": 0.7874152014842621
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8595000505447388,
+   "max_dev": 0.05054182898413706,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 1143496685,
+ "obstacles": []
+}

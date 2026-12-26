@@ -1,0 +1,47 @@
+{
+ "params": {
+  "base": {
+   "n": 7,
+   "noise": 0.16469229347729716,
+   "aspect": 2.048205889612123,
+   "width_frac": 0.18347911420893342
+  },
+  "strength": 3.925437285945931,
+  "r0_frac": 0.10005732097335195
+ },
+ "source": "twisted",
+ "name": "twisted_0006",
+ "descriptors": {
+  "length": 154.2432174646048,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.065,
+  "width_max": 10.045,
+  "width_cv": 0.4445653100581138,
+  "L_over_W": 73.44915117362133,
+  "hairpin_frac": 0.056383668178872325,
+  "corner_frac": 0.1471160077770577,
+  "n_corners": 4,
+  "longest_straight_frac": 0.031108230719377836,
+  "turning": 3.0115708441493045,
+  "polar_multi": 0.39444444444444443,
+  "open_frac": 0.049902786779001944,
+  "asym": 0.10395333765392094,
+  "aspect": 1.2307853965374553,
+  "min_radius_over_W": 0.289579535206912
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8215800523757935,
+   "max_dev": 0.08213062458960892,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 3501814317,
+ "obstacles": []
+}

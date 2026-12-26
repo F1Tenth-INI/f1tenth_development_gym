@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "utilities/maps/RCA2",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "RCA2",
+ "source": "real",
+ "name": "real_RCA2",
+ "descriptors": {
+  "length": 106.11694432656688,
+  "width_median": 3.045,
+  "width_min": 1.68,
+  "width_p10": 2.205,
+  "width_max": 9.59,
+  "width_cv": 0.42326122634628954,
+  "L_over_W": 34.849571207411124,
+  "hairpin_frac": 0.4344957587181904,
+  "corner_frac": 0.6578699340245052,
+  "n_corners": 12,
+  "longest_straight_frac": 0.19604147031102734,
+  "turning": 5.648597374526674,
+  "polar_multi": 0.9027777777777778,
+  "open_frac": 0.0706880301602262,
+  "asym": 0.18546805767709929,
+  "aspect": 2.5019031473342976,
+  "min_radius_over_W": 0.30267156925543753
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.6621800065040588,
+   "max_dev": 0.08380066483503504,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

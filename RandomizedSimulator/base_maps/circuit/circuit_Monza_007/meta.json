@@ -1,0 +1,40 @@
+{
+ "params": {
+  "ratio": 33.68084686667356
+ },
+ "source": "circuit",
+ "name": "circuit_Monza_007",
+ "descriptors": {
+  "length": 65.38163485308081,
+  "width_median": 2.1,
+  "width_min": 1.7850000000000001,
+  "width_p10": 1.96,
+  "width_max": 7.665,
+  "width_cv": 0.28188075274076185,
+  "L_over_W": 31.134111834800386,
+  "hairpin_frac": 0.08868501529051988,
+  "corner_frac": 0.42966360856269115,
+  "n_corners": 7,
+  "longest_straight_frac": 0.11467889908256881,
+  "turning": 1.5981084752616355,
+  "polar_multi": 0.041666666666666664,
+  "open_frac": 0.01834862385321101,
+  "asym": 0.050101936799184496,
+  "aspect": 2.7281230530678497,
+  "min_radius_over_W": 0.4602954242445273
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.7099300026893616,
+   "max_dev": 0.06057824781803595,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "orig": "Monza",
+ "obstacles": []
+}

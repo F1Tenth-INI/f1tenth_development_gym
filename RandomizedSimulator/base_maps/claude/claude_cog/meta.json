@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/cog.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "cog",
+ "source": "claude",
+ "name": "claude_cog",
+ "descriptors": {
+  "length": 90.44742790108565,
+  "width_median": 1.33,
+  "width_min": 1.295,
+  "width_p10": 1.33,
+  "width_max": 1.435,
+  "width_cv": 0.018714396643428395,
+  "L_over_W": 68.00558488803432,
+  "hairpin_frac": 0.33038674033149174,
+  "corner_frac": 0.6574585635359116,
+  "n_corners": 32,
+  "longest_straight_frac": 0.00441988950276243,
+  "turning": 7.680565627791169,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.02733352718813609,
+  "aspect": 1.0001002330798483,
+  "min_radius_over_W": 0.4805428843164071
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.41079002618789673,
+   "max_dev": 0.0851636781396242,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

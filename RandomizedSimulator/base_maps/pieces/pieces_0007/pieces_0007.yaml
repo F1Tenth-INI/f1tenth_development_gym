@@ -1,0 +1,13 @@
+image: pieces_0007.png
+resolution: 0.05
+origin:
+- -15.624443484110817
+- -10.541461159198967
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - -0.02631220538340666
+  - -0.005829450681406749
+  - 0.07819829624330102

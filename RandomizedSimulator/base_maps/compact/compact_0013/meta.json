@@ -1,0 +1,41 @@
+{
+ "params": {
+  "kind": "polygon",
+  "ratio": 12.78968389310992
+ },
+ "source": "compact",
+ "name": "compact_0013",
+ "descriptors": {
+  "length": 25.43773457486511,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.065,
+  "width_max": 2.1,
+  "width_cv": 0.0060868597401159885,
+  "L_over_W": 12.113206940411956,
+  "hairpin_frac": 0.24015748031496062,
+  "corner_frac": 0.6299212598425197,
+  "n_corners": 5,
+  "longest_straight_frac": 0.07874015748031496,
+  "turning": 1.033615208220462,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.01299212598425199,
+  "aspect": 1.1586988406344443,
+  "min_radius_over_W": 0.7140084349059489
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8486149907112122,
+   "max_dev": 0.050000000000000024,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 2401102824,
+ "obstacles": []
+}

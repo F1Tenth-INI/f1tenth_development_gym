@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/slalom.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "slalom",
+ "source": "claude",
+ "name": "claude_slalom",
+ "descriptors": {
+  "length": 120.69151846551463,
+  "width_median": 2.45,
+  "width_min": 1.435,
+  "width_p10": 1.75,
+  "width_max": 2.52,
+  "width_cv": 0.1267253501753451,
+  "L_over_W": 49.26184427163862,
+  "hairpin_frac": 0.014913007456503728,
+  "corner_frac": 0.3976801988400994,
+  "n_corners": 13,
+  "longest_straight_frac": 0.3388566694283347,
+  "turning": 1.9002812543696939,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.008498047106166409,
+  "aspect": 2.528199417434003,
+  "min_radius_over_W": 0.9775677871661334
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5252500176429749,
+   "max_dev": 0.06116604783957557,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

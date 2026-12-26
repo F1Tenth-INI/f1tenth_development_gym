@@ -1,0 +1,13 @@
+image: twisted_0001.png
+resolution: 0.05
+origin:
+- -6.716222023750236
+- -32.60907784452177
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - -4.216222023750237
+  - -13.306691508668063
+  - -1.5707963267948966

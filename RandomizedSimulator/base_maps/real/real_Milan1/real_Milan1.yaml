@@ -1,0 +1,13 @@
+image: real_Milan1.png
+resolution: 0.05000000074505806
+origin:
+- -2.959278106689453
+- -8.801399993896485
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 4.327446049484181
+  - -6.803582008036532
+  - -0.2647285155313562

@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "utilities/maps/hangar14",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "hangar14",
+ "source": "real",
+ "name": "real_hangar14",
+ "descriptors": {
+  "length": 61.09706570763232,
+  "width_median": 2.1700000323355195,
+  "width_min": 1.2250000182539225,
+  "width_p10": 1.5400000229477881,
+  "width_max": 4.795000071451067,
+  "width_cv": 0.31803609123914306,
+  "L_over_W": 28.1553293996383,
+  "hairpin_frac": 0.2684124386252046,
+  "corner_frac": 0.6153846153846154,
+  "n_corners": 10,
+  "longest_straight_frac": 0.04255319148936171,
+  "turning": 3.2324080743587,
+  "polar_multi": 0.11666666666666667,
+  "open_frac": 0.014729950900163666,
+  "asym": 0.10369040705348186,
+  "aspect": 3.5683764942212517,
+  "min_radius_over_W": 0.23150109241770056
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.42343002557754517,
+   "max_dev": 0.0716086742800261,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

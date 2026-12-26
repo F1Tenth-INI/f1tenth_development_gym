@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/cloverleaf.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "cloverleaf",
+ "source": "claude",
+ "name": "claude_cloverleaf",
+ "descriptors": {
+  "length": 70.09596073207659,
+  "width_median": 1.855,
+  "width_min": 1.7850000000000001,
+  "width_p10": 1.82,
+  "width_max": 1.96,
+  "width_cv": 0.015646024687502667,
+  "L_over_W": 37.787579909475255,
+  "hairpin_frac": 0.06704707560627675,
+  "corner_frac": 0.9472182596291013,
+  "n_corners": 8,
+  "longest_straight_frac": 0.0028530670470756064,
+  "turning": 2.5948297598596937,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.013000296072995436,
+  "aspect": 1.000075518319748,
+  "min_radius_over_W": 0.5171422877798757
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.6685000061988831,
+   "max_dev": 0.07159575297032526,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

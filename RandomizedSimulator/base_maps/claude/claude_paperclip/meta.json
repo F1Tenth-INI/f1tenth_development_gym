@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/paperclip.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "paperclip",
+ "source": "claude",
+ "name": "claude_paperclip",
+ "descriptors": {
+  "length": 105.70236205484046,
+  "width_median": 1.6099999999999999,
+  "width_min": 1.6099999999999999,
+  "width_p10": 1.6099999999999999,
+  "width_max": 1.68,
+  "width_cv": 0.0072289466674898585,
+  "L_over_W": 65.65364102785122,
+  "hairpin_frac": 0.09839167455061495,
+  "corner_frac": 0.21475875118259224,
+  "n_corners": 7,
+  "longest_straight_frac": 0.24503311258278146,
+  "turning": 2.07009768435491,
+  "polar_multi": 0.9194444444444444,
+  "open_frac": 0.0,
+  "asym": 0.005100571757640568,
+  "aspect": 1.7484051316655245,
+  "min_radius_over_W": 0.7041532280179152
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.6144300103187561,
+   "max_dev": 0.06340427928953399,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

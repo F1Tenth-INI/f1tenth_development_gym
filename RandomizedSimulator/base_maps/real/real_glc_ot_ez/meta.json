@@ -1,0 +1,41 @@
+{
+ "native": true,
+ "file": "track_generator/external/race_stack/stack_master/maps/glc_ot_ez",
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "glc_ot_ez",
+ "source": "real",
+ "name": "real_glc_ot_ez",
+ "descriptors": {
+  "length": 25.122475730272107,
+  "width_median": 1.6800000250339506,
+  "width_min": 1.1900000177323817,
+  "width_p10": 1.365000020340085,
+  "width_max": 6.615000098571181,
+  "width_cv": 0.47532515008542564,
+  "L_over_W": 14.953854378522651,
+  "hairpin_frac": 0.24701195219123506,
+  "corner_frac": 0.6414342629482072,
+  "n_corners": 7,
+  "longest_straight_frac": 0.10358565737051793,
+  "turning": 1.5554593224896907,
+  "polar_multi": 0.0,
+  "open_frac": 0.05976095617529881,
+  "asym": 0.16243359893758302,
+  "aspect": 1.4670936513250967,
+  "min_radius_over_W": 0.2269771256011392
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.41079002618789673,
+   "max_dev": 0.12031290228547112,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

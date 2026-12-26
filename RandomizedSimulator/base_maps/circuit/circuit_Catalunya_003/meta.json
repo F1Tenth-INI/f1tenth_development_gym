@@ -1,0 +1,40 @@
+{
+ "params": {
+  "ratio": 68.99648519844393
+ },
+ "source": "circuit",
+ "name": "circuit_Catalunya_003",
+ "descriptors": {
+  "length": 154.73364039074968,
+  "width_median": 2.1,
+  "width_min": 1.6799999999999997,
+  "width_p10": 1.9949999999999999,
+  "width_max": 9.485,
+  "width_cv": 0.24629818792449654,
+  "L_over_W": 73.68268590035699,
+  "hairpin_frac": 0.10019392372333549,
+  "corner_frac": 0.4835164835164835,
+  "n_corners": 15,
+  "longest_straight_frac": 0.09760827407886233,
+  "turning": 4.2060128347609895,
+  "polar_multi": 0.28055555555555556,
+  "open_frac": 0.01098901098901099,
+  "asym": 0.037621202327084685,
+  "aspect": 3.0479910291678123,
+  "min_radius_over_W": 0.3635523423880457
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.6685000061988831,
+   "max_dev": 0.06736904669582595,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "orig": "Catalunya",
+ "obstacles": []
+}

@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/karting.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "karting",
+ "source": "claude",
+ "name": "claude_karting",
+ "descriptors": {
+  "length": 59.55884545128171,
+  "width_median": 1.435,
+  "width_min": 1.4000000000000001,
+  "width_p10": 1.435,
+  "width_max": 1.505,
+  "width_cv": 0.008823488312300797,
+  "L_over_W": 41.50442191726948,
+  "hairpin_frac": 0.07550335570469799,
+  "corner_frac": 0.714765100671141,
+  "n_corners": 7,
+  "longest_straight_frac": 0.006711409395973154,
+  "turning": 2.924373125963431,
+  "polar_multi": 0.9027777777777778,
+  "open_frac": 0.0,
+  "asym": 0.017269602226223573,
+  "aspect": 1.208076104534855,
+  "min_radius_over_W": 0.5171355912786542
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.5062900185585022,
+   "max_dev": 0.05978795447954514,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}

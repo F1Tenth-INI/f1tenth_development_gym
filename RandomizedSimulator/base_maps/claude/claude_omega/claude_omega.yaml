@@ -1,0 +1,13 @@
+image: claude_omega.png
+resolution: 0.05
+origin:
+- 0.0
+- 0.0
+- 0.0
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
+starting_positions:
+- - 13.348237323801524
+  - 24.202433039567374
+  - 3.049950556094491

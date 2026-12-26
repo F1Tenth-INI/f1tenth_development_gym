@@ -1,0 +1,126 @@
+# Example of a broader sampling config: the one that produced the maps for training the learned controllers. Same format as
+# tracks.yaml plus two regimes, each drawn with its probability p instead of the normal ranges:
+#   tight   short, narrow maps like the ones driven with the physical car
+#   broad   wide roads, stronger distortions
+version: 1
+
+constraints:
+  gap: [0.5, 1.6]          # minimum passage width [m], drawn per instance: everywhere (obstacles included) the
+                            # slow-lap car (0.25 m wide) must find a way this wide. Lowered per instance when the
+                            # scaled or deformed road (or a bottleneck) is narrower, but never below gap_floor.
+  gap_floor: 0.5            # absolute minimum passage width [m]; narrower instances are rejected
+  length: [3, 200]          # [m] centerline length of the instance (v2: 10 -> 3 for the tight regime)
+  max_extent: 80            # [m] largest side of the map's bounding box
+  start_clear: 3.0          # [m] no obstacle this close to the start along the track
+  line_smoothing: {r_target: 0.6, clearance: 0.3, iters: 300}   # drive line: curvature-limited elastic smoothing
+                            # towards radius >= r_target [m], keeping min(clearance, gap/2) from walls; kept if the
+                            # slow lap still passes (validate.smooth_line). Remove to switch off.
+  tries: 6                  # modification redraws per instance before another base map is taken
+
+broad:                      # icra2022-like broad instances (icra2022: median road 1.96 m, min 1.26 m,
+                            # 65 m lap). The scale follows the width target, so long winding bases become long laps
+  p: 0.50                   # share of the instances (tight 0.15, normal 0.35)
+  median_width: [2.0, 3.5]  # [m] target median road width, log-uniform
+  length: [20, 250]         # [m] target length range (log-normal around length_median)
+  length_median: 70
+  length_sigma: 0.6
+  length_weight: 0.1        # follow the width target (v3: 0.75 = the length target)
+  p_source: {spiral: 0.75, twisted: 0.75, maze: 0.6}   # v6: broad share per source (others: p)
+  max_length: 350           # [m] allowed lap length (v5 250; normal 200): long winding bases reach the width
+  max_extent: 130           # [m] largest side of the bounding box (v5 100; normal 80)
+  raster:                   # v6: strongly distorted broad maps (replace the normal raster settings in this regime)
+    elastic: {p: 0.5, amplitude: [0.3, 2.0], corr_len: [4.0, 14.0]}
+    twist:   {p: 0.25, strength: [0.6, 1.8]}
+  widen: {p: 0.3, factor: [1.3, 1.8]}   # sometimes the whole road wider (instead of scaling up)
+
+tight:                      # IPZ50-like instances (IPZ50: 24 m, median road width 1.99 m, line clearance
+                            # median 0.45 m / min 0.21 m). This share of instances uses these instead of
+                            # constraints.gap / gap_floor and scale.median_width / length (log-uniform, no median).
+  p: 0.15                   # v5: 15 % (v2-v4: a quarter of the maps)
+  gap: [0.22, 0.40]         # minimum passage [m]; with pairing max_width gap_minus_0.02: car width + >= 2 cm
+  gap_floor: 0.22
+  median_width: [0.9, 2.0]  # [m] target median road width, log-uniform. IPZ50 is 1.99 m wide: its low line clearance
+                            # (median 0.45, min 0.21) comes from the corner-cutting raceline, not a narrow road. The
+                            # pairing needs width >= R_car / 0.65 = 0.85 m (Yokomo R 0.55 m)
+  line_smoothing: {r_target: 1.0, clearance: 0.15, iters: 300}   # raceline-like: radius >= 1 m (IPZ50 line 0.94 m),
+                            # down to 0.15 m from walls (car half width 0.095 + ~5 cm); normal regime 0.6 / 0.3
+  offset_line: {gain: 1.5, sigma_m: 1.0, wander: 0.4, wander_corr_m: [3.0, 8.0], clearance: 0.24}   # cheap
+                            # raceline stand-in (validate.offset_line): line towards the inside of curves + smooth
+                            # random wander, >= 0.24 m from walls (0.15: slow lap fails 85 %); raceline optimisation too slow
+  length_weight: 0.3        # scale follows the width target more (normal: 0.75); otherwise short bases stay wide
+  length: [3, 30]           # [m] target centerline length, log-uniform (shortest bases have L/W ~8; the car's
+                            # turning radius (~1 m) decides what is drivable: pairing rejects the rest)
+  bottleneck: {p: 0.6, count: [1, 3], factor: [0.2, 0.5], min_width: 0.24, length: [0.5, 3.0]}   # replaces widths.bottleneck
+
+base:
+  root: null                # null: RandomizedSimulator/base_maps
+  stratified: true          # every base map equally often (round robin, a new modification each)
+  balance: 0.7              # 0: every base map equally likely; 1: uniform over the descriptor space
+                            # (weight ~ density^-balance within each source)
+  max_weight_factor: 3.0    # no base map is drawn more than this x the average of its source
+  sources:                  # share of instances per base-map source (renormalized over the sources present)
+    oai: 1.0
+    spline: 1.0
+    pieces: 1.0
+    rectilinear: 1.0
+    maze: 0.6
+    treewrap: 0.8
+    spiral: 0.6
+    twisted: 0.8
+    blob: 1.0
+    compact: 1.5               # short simple loops (oval, stadium, L, D, kidney, 3-5 corners)
+    circuit: 1.0
+    real: 2.0
+    drawn: 1.0
+    claude: 1.0               # maps designed by Claude (track_generator/drawn/claude)
+  exclude: [icra2022, IPZ50, RCA1]   # held out for testing zero-shot transfer (matched against base names)
+  real_native_p: 0.3        # real/drawn maps: keep the true size with this probability (no rescaling)
+
+scale:                      # each instance is scaled towards a target size; base maps whose length/width
+                            # ratio is near the target's are preferred
+  median_width: [1.0, 3.5]  # [m] target median road width, log-uniform
+  length: [15, 150]         # [m] allowed range of the target centerline length
+  length_median: 40         # [m] target lengths are log-normal around this (remove for log-uniform over the range)
+  length_sigma: 0.5         # spread of that log-normal (log units; 0.5 = about x1.65 either way)
+  length_weight: 0.4        # v5 (v4: 0.75) when a base map's length/width does not match the target's, how much the scale
+                            # follows the length target (1) instead of the width target (0)
+affine:
+  p: 1.0
+  anisotropy: [1.0, 3.0]    # ratio of the two singular values (stretch), log-uniform
+  rotate: true
+  reflect_p: 0.5
+reverse_p: 0.5              # drive the lap the other way round
+
+widths:                     # changes of the wall distance along the track
+  width_profile: {p: 0.5, sigma: [0.1, 0.4], corr_len: [3, 15], asymmetric_p: 0.7}
+  bottleneck:    {p: 0.25, count: [1, 3], factor: [0.3, 0.6], min_width: 0.7, length: [1.0, 4.0]}  # factor of the local width, at least min_width (and gap_floor / 0.95); the instance's gap is lowered to fit
+  open_area:     {p: 0.2, count: [1, 2], width: [4.0, 8.0], length: [2.0, 8.0]}
+  funnel:        {p: 0.2, count: [1, 3], factor: [1.6, 3.0], length: [2.0, 6.0]}
+raster:
+  corner_rounding: {p: 0.2, radius: [0.2, 1.0]}   # only visible on maps with sharp corners
+  elastic:         {p: 0.35, amplitude: [0.1, 1.0], corr_len: [3.0, 10.0]}
+  roughness:       {p: 0.4, amplitude: [0.03, 0.15], corr_len: [0.2, 1.0]}    # fine wall noise
+  wall_wobble:     {p: 0.3, amplitude: [0.1, 0.4], corr_len: [1.0, 3.0]}     # coarse wall noise (walls only, unlike elastic)
+  twist:           {p: 0.08, strength: [0.4, 1.5]}
+walls:
+  wall_gaps:  {p: 0.3, count: [2, 8], width: [0.15, 0.6], depth: [0.2, 1.0]}   # doorways / niches cut into the walls
+                                                                               # (dead ends, never through to other floor)
+
+obstacles:
+  p: 0.65                   # probability an instance has obstacles at all
+  count: [1, 12]
+  size_width_exponent: [0.0, 1.0]   # size *= (local road width / 2 m) ** gamma, gamma drawn per instance
+  min_spacing: 1.5          # [m] along the track between obstacles
+  types:
+    box:        {weight: 1.0, size: [0.2, 0.8]}
+    parked_car: {weight: 1.0, width: [0.25, 0.35], length: [0.5, 0.6]}
+    pillar:     {weight: 1.0, size: [0.15, 0.8]}
+    wall_bump:  {weight: 1.0, depth: [0.1, 0.5], length: [0.2, 1.0]}
+    chicane:    {weight: 0.5, n: [2, 4], spacing: [1.5, 4.0], size: [0.2, 0.6]}
+    island:     {weight: 0.5, size: [1.0, 5.0]}
+    cone_row:   {weight: 0.5, cone: [0.1, 0.2]}
+    divider:    {weight: 0.7, length: [1.0, 5.0], thickness: [0.05, 0.3], angle: [-0.15, 0.15]}  # lane on both sides
+    debris:     {weight: 1.0, size: [0.3, 1.2]}
+    l_shape:    {weight: 0.5, arm: [0.5, 1.5], thickness: [0.08, 0.25]}
+    cluster:    {weight: 0.5, n: [2, 5], item: [0.15, 0.4], radius: [0.3, 0.9]}
+

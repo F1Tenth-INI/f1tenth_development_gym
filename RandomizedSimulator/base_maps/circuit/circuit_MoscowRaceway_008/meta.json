@@ -1,0 +1,40 @@
+{
+ "params": {
+  "ratio": 69.75597563488965
+ },
+ "source": "circuit",
+ "name": "circuit_MoscowRaceway_008",
+ "descriptors": {
+  "length": 151.82134994425385,
+  "width_median": 2.1,
+  "width_min": 1.89,
+  "width_p10": 1.96,
+  "width_max": 9.905000000000001,
+  "width_cv": 0.40247789042398,
+  "L_over_W": 72.29588092583516,
+  "hairpin_frac": 0.14888010540184454,
+  "corner_frac": 0.44598155467720685,
+  "n_corners": 16,
+  "longest_straight_frac": 0.1844532279314888,
+  "turning": 4.482842857310072,
+  "polar_multi": 0.275,
+  "open_frac": 0.03557312252964427,
+  "asym": 0.082389108476065,
+  "aspect": 2.9856421511592757,
+  "min_radius_over_W": 0.292711925815918
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.7801499962806702,
+   "max_dev": 0.08143944492269109,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "orig": "MoscowRaceway",
+ "obstacles": []
+}

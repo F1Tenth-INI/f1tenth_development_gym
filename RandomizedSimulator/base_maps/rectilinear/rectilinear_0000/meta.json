@@ -1,0 +1,43 @@
+{
+ "params": {
+  "nx": 3,
+  "ny": 4,
+  "cells": 11,
+  "rounding": 0.276506272811927
+ },
+ "source": "rectilinear",
+ "name": "rectilinear_0000",
+ "descriptors": {
+  "length": 87.60424177018957,
+  "width_median": 2.1,
+  "width_min": 2.065,
+  "width_p10": 2.0999999999999996,
+  "width_max": 2.9749999999999996,
+  "width_cv": 0.03729312756596179,
+  "L_over_W": 41.716305604852174,
+  "hairpin_frac": 0.017123287671232876,
+  "corner_frac": 0.319634703196347,
+  "n_corners": 6,
+  "longest_straight_frac": 0.22146118721461186,
+  "turning": 1.537539244513595,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.00603120243531203,
+  "aspect": 1.2401427388408592,
+  "min_radius_over_W": 0.4174839628585849
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.8595000505447388,
+   "max_dev": 0.07704825738219719,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "seed": 883242748,
+ "obstacles": []
+}

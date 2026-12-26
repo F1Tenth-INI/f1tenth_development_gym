@@ -1,0 +1,42 @@
+{
+ "native": true,
+ "file": "track_generator/drawn/claude/lollipop.png",
+ "meters_per_pixel": 0.05,
+ "seal_m": 0.0,
+ "single_route": true,
+ "orig": "lollipop",
+ "source": "claude",
+ "name": "claude_lollipop",
+ "descriptors": {
+  "length": 73.35664733661207,
+  "width_median": 1.435,
+  "width_min": 1.4000000000000001,
+  "width_p10": 1.435,
+  "width_max": 1.47,
+  "width_cv": 0.006815073365018082,
+  "L_over_W": 51.11961486871921,
+  "hairpin_frac": 0.05313351498637602,
+  "corner_frac": 0.43460490463215257,
+  "n_corners": 17,
+  "longest_straight_frac": 0.167574931880109,
+  "turning": 1.7673026529393532,
+  "polar_multi": 0.0,
+  "open_frac": 0.0,
+  "asym": 0.020967634744467296,
+  "aspect": 2.277952171824973,
+  "min_radius_over_W": 0.55810838015814
+ },
+ "check_gap": 0.8,
+ "check": {
+  "drive": {
+   "detours": 0
+  },
+  "lap": {
+   "min_clear": 0.4792550206184387,
+   "max_dev": 0.0680200332357373,
+   "progress": 1.0
+  },
+  "line": "route"
+ },
+ "obstacles": []
+}
