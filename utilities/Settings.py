@@ -240,7 +240,7 @@ class Settings():
     MPPI_CAD_CONFIG = None            # None: MPPICAD/config/live_residual.yaml | path of another config file
     MPPI_CAD_ENABLED = True           # False: the C MPPI over Pacejka alone (= mppi-lite-jax)
     MPPI_CAD_ROLLOUTS = 512           # sampled control sequences per step (mppi-lite-jax: 512)
-    MPPI_CAD_THREADS = 4              # OpenMP threads of the C rollouts
+    MPPI_CAD_THREADS = 8              # OpenMP threads of the C rollouts (CAD with 3000 transitions, desktop: 18 ms per control step with 8, 30 ms with 4)
     MPPI_CAD_TRAINER = "local"        # local: trained on this machine in a background thread | server: trained on a training server (MPPICAD/remote.py), models streamed back
     MPPI_CAD_DEVICE = "cpu"           # local trainer: cpu | cuda
     MPPI_CAD_TRAIN_THREADS = 2        # local trainer: torch threads
