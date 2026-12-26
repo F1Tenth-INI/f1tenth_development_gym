@@ -35,8 +35,8 @@ python -m Control_Toolkit_ASF.Controllers.MPPICAD.replay AnalyseData/PhysicalDat
 ## Time per control step
 
 512 rollouts of 35 steps on a desktop CPU: CAD with its 3000 transitions takes 18 ms with 8 threads (`MPPI_CAD_THREADS`, default) and 30 ms with 4; the MLP 12 ms with
-4. The control period is 40 ms. At start the controller measures the step with the full memory of 3000. Only if it takes longer than `driving.step_budget_ms` = 35 ms, so that
-the car would miss its control period, the memory is reduced; the size in use is printed (`[residual] CAD memory: ...`). Training needs 0.2–0.4 s (MLP) and 0.3–1.3 s (CAD, growing with
+4. The control period is 40 ms. The memory is always the configured one (`cad.memory`), also on a slower computer: if a step takes longer than 40 ms there, commands
+come late. The time is measured and printed at start; if it is too long, use more threads, fewer rollouts (`MPPI_CAD_ROLLOUTS`) or a smaller `cad.memory`. Training needs 0.2–0.4 s (MLP) and 0.3–1.3 s (CAD, growing with
 the memory) of 2–4 CPU threads per second of driving; if it falls behind, it makes fewer gradient steps.
 
 ## Files

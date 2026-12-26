@@ -120,7 +120,7 @@ class MPPICADPlanner(template_planner):
             memory = int(cfg["cad"]["memory"])
             self._lib.mppi_res_init(self._ctl, memory)
             if cfg["model"] == "cad":
-                memory = self._fit_memory(float(cfg["driving"]["step_budget_ms"]), memory)
+                self._time_step(memory)
                 print(f"[residual] CAD memory: {memory} transitions", flush=True)
             self.use_after = 0.0 if cfg["files"]["load"] and Settings.MPPI_CAD_TRAINER == "local" else float(cfg["driving"]["use_after_s"])
             kw = dict(cfg=cfg, car_params=[float(v) for v in cp], dt=self.dt, substeps=self.intermediate_steps, memory=memory)
@@ -134,8 +134,8 @@ class MPPICADPlanner(template_planner):
         self.reset()
 
     # ------------------------------------------------------------------------------------------- residual plumbing
-    def _fit_memory(self, budget_ms, wanted):
-        """The wanted memory, or less if a control step (rollouts x horizon x memory on this computer) took longer than budget_ms."""
+    def _time_step(self, memory):
+        """Prints how long a control step takes on this computer with a full CAD memory. The memory is never reduced."""
         rng = np.random.default_rng(0)
         wps = np.zeros((NWP, 10), np.float32)
         wps[:, 1] = np.arange(NWP) * 0.1
@@ -156,16 +156,12 @@ class MPPICADPlanner(template_planner):
                 ts.append(time.perf_counter() - t0)
             return float(np.median(ts[2:])) * 1e3
         self._lib.mppi_res_enable(self._ctl, 1)
-        M, ms = wanted, timed(wanted)
-        print(f"[residual] control step with {M} transitions: {ms:.1f} ms ({self.batch_size} rollouts, {self.threads} threads)", flush=True)
-        while ms > budget_ms and M > 100:
-            M = int(M * max(0.3, min(0.9, budget_ms / ms)))
-            ms = timed(M)
-            print(f"[residual] over the budget of {budget_ms:.0f} ms, {M} transitions: {ms:.1f} ms", flush=True)
+        ms = timed(memory)
+        print(f"[residual] control step with {memory} transitions: {ms:.1f} ms ({self.batch_size} rollouts, {self.threads} threads), "
+              f"control period {self.dt * 1e3:.0f} ms", flush=True)
         self._lib.mppi_reset(self._ctl)
         self._lib.mppi_res_enable(self._ctl, 0)            # the random model stays off; a trained one replaces it
         self.fits = 0
-        return M
 
     def _publish(self, e):
         """a trained model (ResidualModel.export) for the C rollouts, from any thread; used from the next control step on"""

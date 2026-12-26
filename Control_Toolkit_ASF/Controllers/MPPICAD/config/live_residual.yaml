@@ -52,8 +52,6 @@ data:
 driving:
   use_after_s: 180             # [s of driving] the MPPI rollouts use the residual from then on, Pacejka alone before. In the
                                # thesis experiment both models needed 2-4 minutes until they predicted better than Pacejka.
-  step_budget_ms: 35           # cad: the memory stays at cad.memory unless one control step takes longer than this on this computer (measured
-                               # at start); only then it is reduced. The control period is 40 ms.
 
 files:
   load: null                   # a saved model (.pt) to start from; it is used from the first second and trained further
