@@ -1,5 +1,5 @@
 # Live-trained residual of mppi-cad: which model, how it is trained, when the controller uses it.
-# Defaults = the models of the thesis (CAD chapter). The controller itself (rollouts, threads, local or server training)
+# Defaults = the models of the thesis (CAD chapter), except training.recent (thesis: share 0). The controller itself (rollouts, threads, local or server training)
 # is configured in utilities/Settings.py, MPPI_CAD_*.
 
 model: cad                     # cad: Convex Attention Dynamics (embedding network + memory of transitions) | mlp
@@ -27,6 +27,9 @@ training:
   start_after_s: 10            # [s of driving] first gradient step; also the data that set the output scales
   steps_per_s: 5               # gradient steps per second of driving
   batch: 48                    # rollouts per gradient step
+  recent:                      # part of every batch is drawn from the last seconds of driving, so that the model follows slow changes of
+    share: 0.5                 # the car (grip, motor temperature). 0: all rollouts drawn evenly from everything driven, as in the thesis
+    seconds: 120
   horizon: [12, 25]            # rollout length [control steps]: grows from the first to the second value ...
   horizon_growth_steps: 750    # ... over this many gradient steps
   loss_points: [0.2, 0.4, 0.6, 0.8, 1.0]      # fractions of the rollout at which the squared error is taken

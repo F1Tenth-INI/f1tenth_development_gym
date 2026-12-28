@@ -56,6 +56,10 @@ the memory) of 2–4 CPU threads per second of driving; if it falls behind, it m
 The trainer is the thesis' trainer: `thesis_figure_scripts/cad_model_figures/run.sh check cad` loads the saved thesis model into this code (2 s predictions equal
 to 2 µm) and trains it from scratch on the same recording (2 s error 0.42 m, thesis 0.43 m; MLP 0.39 m, thesis 0.41 m).
 
+Different by default: half of every batch is drawn from the last 2 minutes of driving (`training.recent`), so that the model follows slow changes of the car such as grip.
+For the training of the thesis set `share: 0`. Median error 2 s ahead right after the training data, minutes 10-17 of the IPZ20 recording (8 seeds): MLP 0.31 m with, 0.33 m without; CAD
+0.32 m with, 0.34 m without; Pacejka alone 0.61 m. In the first 2 minutes both are the same.
+
 Different on the car: the Pacejka model is the controller's (`CONTROLLER_CAR_PARAMETER_FILE`), not the model fitted to that recording; the noise levels of the offset
 network and the input normalization are fixed numbers in the config instead of being computed from the recording.
 

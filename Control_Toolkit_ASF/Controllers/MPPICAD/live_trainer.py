@@ -72,11 +72,16 @@ class Learner:
             L = L + ((d / self.scale) ** 2).sum(-1) / len(self.t["loss_points"])
         return L, pen
 
-    def step(self, n_starts, get_batch):
-        """one gradient step on random rollouts; get_batch(indices, horizon) builds the batch"""
+    def step(self, n_starts, get_batch, recent_from=None):
+        """one gradient step on random rollouts; get_batch(indices, horizon) builds the batch. recent_from: the share training.recent.share of
+        the batch is drawn from the rollouts recent_from .. n_starts only"""
         self.steps += 1
         H = self.horizon()
-        ix = torch.randint(n_starts, (int(self.t["batch"]),), generator=self.gen)
+        B = int(self.t["batch"])
+        ix = torch.randint(n_starts, (B,), generator=self.gen)
+        if recent_from and n_starts - recent_from >= B:
+            n = int(round(float(self.t["recent"]["share"]) * B))
+            ix[:n] = torch.randint(recent_from, n_starts, (n,), generator=self.gen)
         for _ in range(2):                                 # rollouts that diverge are left out and the batch is redone without them
             L, pen = self.loss(get_batch(ix, H), H)
             if self.model.offset is not None:
@@ -247,8 +252,12 @@ class LiveTrainer:
             self.seen = len(R)
         losses = []
         if len(R.starts) >= int(c["batch"]):               # behind schedule (slow computer): at most two seconds' worth of steps
+            recent = c.get("recent") or {}
+            first = None
+            if float(recent.get("share", 0)) > 0:          # rollouts that end within the last seconds
+                first = int(np.searchsorted(R.starts + R.H + 1, R.n - float(recent["seconds"]) / self.dt))
             for _ in range(int(round(min(len(rows) * self.dt, 2.0) * float(c["steps_per_s"])))):
-                losses.append(L.step(len(R.starts), lambda ix, H: R.batch(ix.numpy(), H)))
+                losses.append(L.step(len(R.starts), lambda ix, H: R.batch(ix.numpy(), H), first))
         if L.steps == 0:
             return
         e = m.export()
